@@ -87,12 +87,12 @@ const SAMPLES: SampleInvoiceSpec[] = [
     date: '2026-12-09',
     vendorName: 'Summit Cold Chain',
     vendorAddress: '880 Glacier Way, Columbus, OH 43215',
-    poNumber: 'PO-5002',
+    poNumber: 'PO-5006',
     lineItems: [
       { description: 'Chilled Distribution Run — Midwest Corridor', qty: 16, unitPrice: 200.0 },
       { description: 'Dock Detention Charge (45 mins)', qty: 1, unitPrice: 45.5 },
     ],
-    notes: 'Net 30. Subtle $45.50 overage ($3,245.50 vs PO-5002 $3,200.00).',
+    notes: 'Net 30. Subtle $45.50 overage ($3,245.50 vs PO-5006 $3,200.00).',
   },
   {
     filename: 'INV-107-high-value-multi.pdf',
@@ -100,12 +100,12 @@ const SAMPLES: SampleInvoiceSpec[] = [
     date: '2026-12-09',
     vendorName: 'Pacific Container Corp',
     vendorAddress: '1200 Portside Dr, Long Beach, CA 90802',
-    poNumber: 'PO-5003',
+    poNumber: 'PO-5007',
     lineItems: [
       { description: 'Ocean Port Drayage (Long Beach -> Inland Depot)', qty: 7, unitPrice: 800.0 },
       { description: 'Tri-Axle Chassis Split & Hazmat Placard Handling', qty: 2, unitPrice: 400.0 },
     ],
-    notes: 'Net 30. Multi-line match for PO-5003 ($6,400.00) — exceeds $5,000 approval threshold.',
+    notes: 'Net 30. Multi-line match for PO-5007 ($6,400.00) — exceeds $5,000 approval threshold.',
   },
   {
     filename: 'INV-108-alt-format-discount.pdf',

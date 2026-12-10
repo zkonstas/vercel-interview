@@ -1,12 +1,17 @@
 import crypto from 'node:crypto';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import {
   getRecentDashboardData,
+  insertApprovalEventRow,
   insertExceptionRow,
   insertLedgerRow,
   insertRunRow,
   lookupPurchaseOrder,
+  resetDemoTables,
+  type ApprovalEventRow,
+  type LedgerRow,
+  type RunTelemetryRow,
 } from './bigquery.js';
 import {
   downloadPdfFromSignedUrl,
@@ -16,7 +21,6 @@ import {
 } from './gcs.js';
 import { extractInvoiceWithGemini } from './gemini.js';
 import { reconcileInvoice } from './reconcile.js';
-import { renderHomePage } from './ui.js';
 
 const app = express();
 app.use(express.json({ type: ['application/json', 'application/cloudevents+json'] }));
@@ -26,73 +30,245 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+/**
+ * Shared bearer-token guard for Part 2 Vercel <-> GCP boundary APIs.
+ * Demo: shared secret in GCP_BRIDGE_TOKEN.
+ * Production: replace with Google Cloud IAM + Vercel OIDC Workload Identity Federation.
+ */
+function requireBridgeAuth(req: Request, res: Response, next: NextFunction): void {
+  const expected = process.env.GCP_BRIDGE_TOKEN;
+  if (!expected) {
+    res.status(503).json({ error: 'GCP_BRIDGE_TOKEN is not configured on Cloud Run' });
+    return;
+  }
+
+  const header = req.header('authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token || token !== expected) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  next();
+}
+
 app.get('/healthz', (_req, res) => {
   res.status(200).json({ ok: true });
 });
 
 /**
- * Route 1: Minimal HTML Upload UI + live BigQuery readout (Part 1 pure-GCP baseline)
+ * Headless GCP Backend API root status (Part 2 Target State).
+ * The Ops Triage UI now runs on Vercel; Cloud Run acts strictly as the
+ * GCS Signed URL gatekeeper and BigQuery PO & Ledger API.
  */
-app.get('/', async (req, res) => {
-  const message = typeof req.query.message === 'string' ? req.query.message : undefined;
-  const error = typeof req.query.error === 'string' ? req.query.error : undefined;
-
-  try {
-    const data = await getRecentDashboardData();
-    const html = renderHomePage({
-      bucket: getBucketName(),
-      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
-      message,
-      error,
-      ...data,
-    });
-    res.status(200).type('html').send(html);
-  } catch (err) {
-    const html = renderHomePage({
-      bucket: process.env.GCS_BUCKET || 'unset',
-      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
-      error: `Failed to query BigQuery: ${(err as Error).message}`,
-      purchaseOrders: [],
-      ledger: [],
-      exceptions: [],
-      runs: [],
-    });
-    res.status(200).type('html').send(html);
-  }
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    service: 'gcp-invoice-service',
+    role: 'GCS Signed URL intake forwarder + BigQuery PO & Ledger API',
+    project: process.env.GCP_PROJECT_ID || 'northstar-invoice-demo-2026',
+    bucket: process.env.GCS_BUCKET || 'unset',
+    uiUrl: process.env.VERCEL_APP_URL || null,
+  });
 });
 
 /**
- * Route 2: Writes uploaded PDF into GCS. Does NOT process inline—Eventarc
- * asynchronously triggers POST /intake on GCS OBJECT_FINALIZE.
+ * Shared Upload Route: Writes uploaded PDF into GCS.
+ * Does NOT process inline—Eventarc asynchronously triggers POST /intake-vercel on OBJECT_FINALIZE.
  */
 app.post('/upload', upload.single('invoice'), async (req, res) => {
   try {
     if (!req.file) {
-      res.redirect('/?error=' + encodeURIComponent('Please select a PDF file to upload.'));
+      res.status(400).json({ error: 'Please select a PDF file to upload.' });
       return;
     }
 
     const uploaded = await uploadInvoicePdf(req.file.buffer, req.file.originalname);
-    const msg = `Uploaded ${uploaded.gcsUri}. Eventarc will trigger POST /intake asynchronously—refresh in ~5-10 seconds.`;
-    res.redirect('/?message=' + encodeURIComponent(msg));
+    res.status(200).json({ ok: true, ...uploaded });
   } catch (err) {
-    res.redirect('/?error=' + encodeURIComponent(`Upload failed: ${(err as Error).message}`));
+    res.status(500).json({ error: (err as Error).message });
   }
 });
 
 /**
- * Route 3: Eventarc GCS OBJECT_FINALIZE handler.
- * Parses event -> generates short-lived Signed URL -> fetches PDF ->
- * calls Vertex AI Gemini directly -> reconciles against BigQuery POs ->
- * logs result + baseline telemetry.
+ * Part 2 NEW Route: Thin Eventarc GCS OBJECT_FINALIZE forwarder.
+ * Generates a short-lived (15-min) read-only GCS Signed URL using Cloud Run's IAM
+ * service account and forwards lightweight metadata to Vercel Workflows (POST /api/intake).
+ * Keeps private GCS permissions strictly inside GCP.
+ */
+app.post('/intake-vercel', async (req, res) => {
+  const payload = (req.body?.data ?? req.body ?? {}) as {
+    bucket?: string;
+    name?: string;
+  };
+  const bucket = payload.bucket;
+  const objectName = payload.name;
+
+  if (!bucket || !objectName) {
+    console.warn('[intake-vercel] Missing bucket or object name:', JSON.stringify(req.body));
+    res.status(200).json({ ignored: true, reason: 'missing_bucket_or_name' });
+    return;
+  }
+
+  if (!objectName.toLowerCase().endsWith('.pdf')) {
+    console.log(`[intake-vercel] Ignoring non-PDF object: gs://${bucket}/${objectName}`);
+    res.status(200).json({ ignored: true, reason: 'not_a_pdf' });
+    return;
+  }
+
+  const vercelAppUrl = (process.env.VERCEL_APP_URL || '').replace(/\/+$/, '');
+  const bridgeToken = process.env.GCP_BRIDGE_TOKEN || '';
+
+  if (!vercelAppUrl || !bridgeToken) {
+    console.error('[intake-vercel] VERCEL_APP_URL or GCP_BRIDGE_TOKEN not configured');
+    res.status(200).json({ error: 'vercel_bridge_not_configured' });
+    return;
+  }
+
+  const gcsUri = `gs://${bucket}/${objectName}`;
+
+  try {
+    const signedUrl = await getSignedReadUrl(bucket, objectName);
+    const forwardRes = await fetch(`${vercelAppUrl}/api/intake`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${bridgeToken}`,
+      },
+      body: JSON.stringify({
+        bucket,
+        objectName,
+        gcsUri,
+        signedUrl,
+      }),
+    });
+
+    const text = await forwardRes.text();
+    console.log(
+      `[intake-vercel] Forwarded ${gcsUri} -> ${vercelAppUrl}/api/intake (HTTP ${forwardRes.status}): ${text.slice(0, 200)}`
+    );
+
+    res.status(200).json({
+      forwarded: forwardRes.ok,
+      status: forwardRes.status,
+      gcsUri,
+    });
+  } catch (err) {
+    console.error(`[intake-vercel] Failed to forward ${gcsUri}:`, err);
+    res.status(200).json({ forwarded: false, error: (err as Error).message });
+  }
+});
+
+/**
+ * Part 2 NEW Boundary API: Lookup Purchase Order in BigQuery (called by Vercel AI SDK tool)
+ */
+app.get('/pos/:poNumber', requireBridgeAuth, async (req, res) => {
+  try {
+    const poNumber = String(req.params.poNumber || '').trim();
+    if (!poNumber) {
+      res.status(400).json({ error: 'poNumber is required' });
+      return;
+    }
+
+    const po = await lookupPurchaseOrder(poNumber);
+    if (!po) {
+      res.status(404).json({ found: false, poNumber });
+      return;
+    }
+    res.status(200).json({ found: true, po });
+  } catch (err) {
+    console.error('[GET /pos] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Part 2 NEW Boundary API: Append reconciliation result + run telemetry to BigQuery
+ */
+app.post('/ledger', requireBridgeAuth, async (req, res) => {
+  try {
+    const body = req.body as {
+      ledger?: LedgerRow;
+      run?: RunTelemetryRow;
+    };
+
+    const tasks: Array<Promise<void>> = [];
+    if (body.ledger) {
+      tasks.push(insertLedgerRow(body.ledger));
+    }
+    if (body.run) {
+      tasks.push(insertRunRow(body.run));
+    }
+
+    if (tasks.length === 0) {
+      res.status(400).json({ error: 'Provide ledger and/or run payload' });
+      return;
+    }
+
+    await Promise.all(tasks);
+    res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('[POST /ledger] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Part 2 NEW Boundary API: Append durable pause/approve/reject event to BigQuery approval_events
+ */
+app.post('/approvals', requireBridgeAuth, async (req, res) => {
+  try {
+    const event = req.body as ApprovalEventRow;
+    if (!event?.run_id || !event?.hook_token || !event?.event_type || !event?.invoice_id) {
+      res.status(400).json({ error: 'Missing required approval event fields' });
+      return;
+    }
+
+    await insertApprovalEventRow({
+      ...event,
+      created_at: event.created_at || new Date().toISOString(),
+    });
+    res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('[POST /approvals] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Part 2 NEW Boundary API: Consolidated BigQuery snapshot for Vercel Ops Triage UI
+ */
+app.get('/dashboard', requireBridgeAuth, async (_req, res) => {
+  try {
+    const data = await getRecentDashboardData();
+    res.status(200).json(data);
+  } catch (err) {
+    console.error('[GET /dashboard] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Demo helper: resets BigQuery back to the clean Part 1 baseline (INV-101, INV-102, INV-103)
+ * and returns the refreshed dashboard snapshot in a single round-trip.
+ */
+app.post('/reset', requireBridgeAuth, async (_req, res) => {
+  try {
+    await resetDemoTables();
+    const data = await getRecentDashboardData();
+    res.status(200).json({ ok: true, data });
+  } catch (err) {
+    console.error('[POST /reset] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Part 1 Legacy Route: Direct Vertex AI Gemini processing on Cloud Run (kept for reference/comparison)
  */
 app.post('/intake', async (req, res) => {
   const runStart = Date.now();
   const createdAt = new Date(runStart).toISOString();
   const runId = crypto.randomUUID();
 
-  // Support both CloudEvent JSON payloads (binary-mode Eventarc puts object in req.body)
-  // and structured-mode CloudEvents where object sits under req.body.data.
   const payload = (req.body?.data ?? req.body ?? {}) as {
     bucket?: string;
     name?: string;
@@ -116,11 +292,8 @@ app.post('/intake', async (req, res) => {
   console.log(`[intake] run=${runId} starting for ${gcsUri}`);
 
   try {
-    // Step 1: Generate short-lived Signed URL via Cloud Run's IAM service account
     const signedUrl = await getSignedReadUrl(bucket, objectName);
     const pdfBuffer = await downloadPdfFromSignedUrl(signedUrl);
-
-    // Step 2: Direct Vertex AI Gemini call with hand-rolled retries
     const extraction = await extractInvoiceWithGemini(pdfBuffer);
 
     if (!extraction.success || !extraction.data) {
@@ -170,11 +343,7 @@ app.post('/intake', async (req, res) => {
     }
 
     const invoice = extraction.data;
-
-    // Step 3: Lookup Purchase Order directly in BigQuery (Part 1 pure-GCP baseline)
     const po = await lookupPurchaseOrder(invoice.poNumber);
-
-    // Step 4: Deterministic reconciliation
     const decision = reconcileInvoice(invoice, po);
     const completedAt = new Date().toISOString();
     const totalDurationMs = Date.now() - runStart;
@@ -220,7 +389,6 @@ app.post('/intake', async (req, res) => {
       return;
     }
 
-    // Current-state dead-end: write to exceptions table for manual Finance review
     await Promise.all([
       insertExceptionRow({
         run_id: runId,
@@ -261,7 +429,6 @@ app.post('/intake', async (req, res) => {
     res.status(200).json({ runId, status: 'exception_manual', reason: decision.reason });
   } catch (err) {
     console.error(`[intake] run=${runId} unexpected error:`, err);
-    // Return 200 to prevent infinite Eventarc retry storm during demo debugging
     res.status(200).json({ runId, status: 'error', message: (err as Error).message });
   }
 });
