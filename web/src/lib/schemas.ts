@@ -112,6 +112,34 @@ export interface PipelineComparison {
   total_cost_usd: number;
 }
 
+export interface WorkflowStageEvent {
+  type:
+    | 'intake_started'
+    | 'ai_started'
+    | 'po_tool_called'
+    | 'ai_completed'
+    | 'paused_for_human'
+    | 'human_resumed'
+    | 'bigquery_committing'
+    | 'completed';
+  runId: string;
+  ts: string;
+  invoiceId?: string;
+  poNumber?: string;
+  vendorName?: string;
+  invoiceAmount?: number;
+  poAmount?: number | null;
+  model?: string;
+  provider?: string;
+  fallbackUsed?: boolean;
+  latencyMs?: number;
+  costUsd?: number;
+  reason?: string;
+  reviewer?: string;
+  status?: string;
+  detail?: string;
+}
+
 export interface DashboardSnapshot {
   purchaseOrders: PurchaseOrder[];
   pendingApprovals: ApprovalEvent[];

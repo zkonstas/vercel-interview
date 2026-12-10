@@ -1,12 +1,17 @@
 import { generateText, isStepCount, Output, tool } from 'ai';
-import { createHook, getWorkflowMetadata } from 'workflow';
+import { createHook, getWorkflowMetadata, getWritable } from 'workflow';
 import { z } from 'zod';
 import {
   lookupPurchaseOrderFromGcp,
   recordApprovalEventOnGcp,
   recordLedgerAndRunOnGcp,
 } from '@/lib/gcp-client';
-import { InvoiceSchema, type ExtractedInvoice, type PurchaseOrder } from '@/lib/schemas';
+import {
+  InvoiceSchema,
+  type ExtractedInvoice,
+  type PurchaseOrder,
+  type WorkflowStageEvent,
+} from '@/lib/schemas';
 
 export interface InvoiceWorkflowInput {
   bucket: string;
@@ -39,12 +44,31 @@ const PRIMARY_MODEL = 'google/gemini-2.5-flash';
 const FALLBACK_MODEL = 'openai/gpt-5-mini';
 
 /**
+ * Writes a newline-delimited JSON stage event to Vercel Workflow's built-in
+ * durable stream (Redis-backed on Vercel). Must only be called inside "use step"
+ * functions because workflow functions must stay deterministic for replay.
+ */
+async function emitStageEvent(event: Omit<WorkflowStageEvent, 'ts'>): Promise<void> {
+  try {
+    const writable = getWritable<string>();
+    const writer = writable.getWriter();
+    await writer.write(`${JSON.stringify({ ...event, ts: new Date().toISOString() })}\n`);
+    writer.releaseLock();
+  } catch (err) {
+    // Telemetry streaming should never fail the financial workflow itself
+    console.warn('[workflow-stream] Failed to emit stage event:', (err as Error).message);
+  }
+}
+
+/**
  * Step 1 ("use step"): Runs with full Node.js access and automatic durable retries.
  * - Downloads PDF bytes via the short-lived GCS Signed URL issued by Cloud Run.
  * - Uses Vercel AI SDK (generateText + Output.object(Zod) + tool calling) routed through
  *   Vercel AI Gateway with automatic cross-provider failover and unified cost telemetry.
+ * - Emits live stage progress into the durable Workflow stream via getWritable().
  */
 async function extractAndLookupPoStep(
+  runId: string,
   input: InvoiceWorkflowInput
 ): Promise<ExtractionStepResult> {
   'use step';
@@ -53,11 +77,27 @@ async function extractAndLookupPoStep(
     `[workflow-step] extractAndLookupPoStep starting for ${input.gcsUri} (simulatePrimaryFailure=${input.simulatePrimaryFailure})`
   );
 
+  await emitStageEvent({
+    type: 'intake_started',
+    runId,
+    detail: `Signed URL received for ${input.objectName}`,
+  });
+
   const pdfRes = await fetch(input.signedUrl);
   if (!pdfRes.ok) {
     throw new Error(`Failed to fetch PDF from GCS Signed URL: HTTP ${pdfRes.status}`);
   }
   const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+
+  await emitStageEvent({
+    type: 'ai_started',
+    runId,
+    model: input.simulatePrimaryFailure ? FALLBACK_MODEL : PRIMARY_MODEL,
+    fallbackUsed: input.simulatePrimaryFailure,
+    detail: input.simulatePrimaryFailure
+      ? `Primary unavailable — failing over to ${FALLBACK_MODEL}`
+      : `Extracting structured Zod invoice via ${PRIMARY_MODEL}`,
+  });
 
   let lookedUpPo: PurchaseOrder | null = null;
   const startMs = Date.now();
@@ -92,6 +132,12 @@ async function extractAndLookupPoStep(
         }),
         execute: async ({ poNumber }) => {
           console.log(`[workflow-step] AI SDK tool lookupPurchaseOrder(${poNumber}) -> Cloud Run`);
+          await emitStageEvent({
+            type: 'po_tool_called',
+            runId,
+            poNumber,
+            detail: `AI SDK tool lookupPurchaseOrder(${poNumber}) → Cloud Run`,
+          });
           const po = await lookupPurchaseOrderFromGcp(poNumber);
           lookedUpPo = po;
           return po
@@ -128,6 +174,12 @@ async function extractAndLookupPoStep(
   // Deterministic safeguard: if the model skipped the tool call, call Cloud Run directly
   // so reconciliation always verifies against BigQuery truth.
   if (lookedUpPo === null && invoice.poNumber) {
+    await emitStageEvent({
+      type: 'po_tool_called',
+      runId,
+      poNumber: invoice.poNumber,
+      detail: `Verifying ${invoice.poNumber} against Cloud Run BigQuery API`,
+    });
     lookedUpPo = await lookupPurchaseOrderFromGcp(invoice.poNumber);
   }
 
@@ -163,6 +215,22 @@ async function extractAndLookupPoStep(
 
   const gatewayGenerationId =
     typeof gatewayMeta.generationId === 'string' ? gatewayMeta.generationId : null;
+
+  await emitStageEvent({
+    type: 'ai_completed',
+    runId,
+    invoiceId: invoice.invoiceNumber,
+    poNumber: invoice.poNumber,
+    vendorName: invoice.vendorName,
+    invoiceAmount: invoice.totalAmount,
+    poAmount: lookedUpPo ? lookedUpPo.expected_amount : null,
+    model: resolvedModel,
+    provider: finalProvider,
+    fallbackUsed,
+    latencyMs: modelLatencyMs,
+    costUsd: estimatedCostUsd,
+    detail: `Extracted ${invoice.invoiceNumber} ($${invoice.totalAmount.toFixed(2)}) via ${resolvedModel}`,
+  });
 
   console.log(
     `[workflow-step] Extracted ${invoice.invoiceNumber} ($${invoice.totalAmount}) via ${finalProvider}/${resolvedModel} (fallback=${fallbackUsed}, cost=$${estimatedCostUsd.toFixed(6)}, latency=${modelLatencyMs}ms)`
@@ -226,6 +294,31 @@ async function persistApprovalEventStep(params: {
     review_note: params.reviewNote ?? null,
     created_at: new Date().toISOString(),
   });
+
+  if (params.eventType === 'paused') {
+    await emitStageEvent({
+      type: 'paused_for_human',
+      runId: params.runId,
+      invoiceId: params.invoice.invoiceNumber,
+      poNumber: params.invoice.poNumber,
+      invoiceAmount: params.invoice.totalAmount,
+      poAmount: params.po ? params.po.expected_amount : null,
+      model: params.modelUsed,
+      fallbackUsed: params.fallbackUsed,
+      costUsd: params.costUsd,
+      reason: params.reason,
+      detail: `Paused via createHook() (${params.reason}) · 0 compute`,
+    });
+  } else {
+    await emitStageEvent({
+      type: 'human_resumed',
+      runId: params.runId,
+      invoiceId: params.invoice.invoiceNumber,
+      reviewer: params.reviewer || 'Finance Ops',
+      status: params.eventType === 'approved' ? 'approved_by_human' : 'rejected',
+      detail: `${params.eventType === 'approved' ? 'Approved' : 'Rejected'} by ${params.reviewer || 'Finance Ops'} via resumeHook()`,
+    });
+  }
 }
 
 /**
@@ -252,6 +345,14 @@ async function commitToBigQueryStep(params: {
   console.log(
     `[workflow-step] commitToBigQueryStep run=${params.runId} status=${params.status} invoice=${params.invoice.invoiceNumber}`
   );
+
+  await emitStageEvent({
+    type: 'bigquery_committing',
+    runId: params.runId,
+    invoiceId: params.invoice.invoiceNumber,
+    status: params.status,
+    detail: `Writing ${params.status} to BigQuery via Cloud Run POST /ledger`,
+  });
 
   const shouldWriteLedger =
     params.status === 'auto_approved' || params.status === 'approved_by_human';
@@ -293,6 +394,22 @@ async function commitToBigQueryStep(params: {
       completed_at: completedAt,
     },
   });
+
+  await emitStageEvent({
+    type: 'completed',
+    runId: params.runId,
+    invoiceId: params.invoice.invoiceNumber,
+    poNumber: params.invoice.poNumber,
+    model: params.extraction.modelVersion,
+    provider: params.extraction.modelProvider,
+    fallbackUsed: params.extraction.fallbackUsed,
+    latencyMs: params.extraction.modelLatencyMs,
+    costUsd: params.extraction.estimatedCostUsd,
+    status: params.status,
+    detail: shouldWriteLedger
+      ? `Committed ${params.invoice.invoiceNumber} to BigQuery invoice_ledger`
+      : `Recorded rejected run ${params.invoice.invoiceNumber} in BigQuery`,
+  });
 }
 
 function evaluateReconciliationRules(
@@ -333,6 +450,7 @@ function evaluateReconciliationRules(
  * Durable Vercel Workflow ("use workflow"):
  * Pure orchestration layer. Survives crashes, page reloads, and new deployments.
  * Suspends at zero compute cost on exceptions via createHook() until Finance approves or rejects.
+ * Streams live stage transitions via getWritable() to the Ops Triage UI.
  */
 export async function invoiceReconciliationWorkflow(input: InvoiceWorkflowInput) {
   'use workflow';
@@ -345,7 +463,7 @@ export async function invoiceReconciliationWorkflow(input: InvoiceWorkflowInput)
   console.log(`[workflow] Started run=${runId} for ${input.gcsUri}`);
 
   // Step 1: Extract structured fields via AI SDK + AI Gateway and look up PO on Cloud Run
-  const extraction = await extractAndLookupPoStep(input);
+  const extraction = await extractAndLookupPoStep(runId, input);
 
   // Deterministic business-rule evaluation
   const check = evaluateReconciliationRules(extraction.invoice, extraction.po, thresholdUsd);

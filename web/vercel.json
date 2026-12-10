@@ -1,4 +1,9 @@
 {
   "installCommand": "env -u npm_config_cache_dir -u NPM_CONFIG_CACHE_DIR -u npm_config_cache-dir -u NPM_CONFIG_CACHE-DIR npm install",
-  "buildCommand": "next build"
+  "buildCommand": "next build",
+  "functions": {
+    "src/app/api/runs/[runId]/stream/route.ts": {
+      "supportsCancellation": true
+    }
+  }
 }
