@@ -1,0 +1,385 @@
+import { generateText, isStepCount, Output, tool } from 'ai';
+import { createHook, getWorkflowMetadata } from 'workflow';
+import { z } from 'zod';
+import {
+  lookupPurchaseOrderFromGcp,
+  recordApprovalEventOnGcp,
+  recordLedgerAndRunOnGcp,
+} from '@/lib/gcp-client';
+import { InvoiceSchema, type ExtractedInvoice, type PurchaseOrder } from '@/lib/schemas';
+
+export interface InvoiceWorkflowInput {
+  bucket: string;
+  objectName: string;
+  gcsUri: string;
+  signedUrl: string;
+}
+
+export interface HumanDecisionPayload {
+  approved: boolean;
+  reviewer: string;
+  note: string;
+}
+
+interface ExtractionStepResult {
+  invoice: ExtractedInvoice;
+  po: PurchaseOrder | null;
+  modelLatencyMs: number;
+  modelProvider: string;
+  modelVersion: string;
+  fallbackUsed: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  gatewayGenerationId: string | null;
+}
+
+const PRIMARY_MODEL = 'google/gemini-2.5-flash';
+
+/**
+ * Step 1 ("use step"): Runs with full Node.js access and automatic durable retries.
+ * - Downloads PDF bytes via the short-lived GCS Signed URL issued by Cloud Run.
+ * - Uses Vercel AI SDK (generateText + Output.object(Zod) + tool calling) routed through
+ *   Vercel AI Gateway to primary Vertex AI Gemini.
+ */
+async function extractAndLookupPoStep(
+  input: InvoiceWorkflowInput
+): Promise<ExtractionStepResult> {
+  'use step';
+
+  console.log(`[workflow-step] extractAndLookupPoStep starting for ${input.gcsUri}`);
+
+  const pdfRes = await fetch(input.signedUrl);
+  if (!pdfRes.ok) {
+    throw new Error(`Failed to fetch PDF from GCS Signed URL: HTTP ${pdfRes.status}`);
+  }
+  const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+
+  let lookedUpPo: PurchaseOrder | null = null;
+  const startMs = Date.now();
+
+  const result = await generateText({
+    model: PRIMARY_MODEL,
+    tools: {
+      lookupPurchaseOrder: tool({
+        description:
+          'Look up an existing Purchase Order in Northstar BigQuery via the internal Cloud Run PO API.',
+        inputSchema: z.object({
+          poNumber: z
+            .string()
+            .describe('Purchase Order number extracted from the invoice, e.g. PO-5004'),
+        }),
+        execute: async ({ poNumber }) => {
+          console.log(`[workflow-step] AI SDK tool lookupPurchaseOrder(${poNumber}) -> Cloud Run`);
+          const po = await lookupPurchaseOrderFromGcp(poNumber);
+          lookedUpPo = po;
+          return po
+            ? { found: true, po }
+            : { found: false, message: `PO ${poNumber} not found in BigQuery` };
+        },
+      }),
+    },
+    stopWhen: isStepCount(4),
+    output: Output.object({
+      schema: InvoiceSchema,
+    }),
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'file',
+            data: pdfBytes,
+            mediaType: 'application/pdf',
+          },
+          {
+            type: 'text',
+            text: 'Extract the invoice fields from this PDF. Also call the lookupPurchaseOrder tool with the extracted PO number to verify the PO against our GCP backend, then return the final structured invoice object.',
+          },
+        ],
+      },
+    ],
+  });
+
+  const modelLatencyMs = Date.now() - startMs;
+  const invoice = result.output;
+
+  // Deterministic safeguard: if the model skipped the tool call, call Cloud Run directly
+  // so reconciliation always verifies against BigQuery truth.
+  if (lookedUpPo === null && invoice.poNumber) {
+    lookedUpPo = await lookupPurchaseOrderFromGcp(invoice.poNumber);
+  }
+
+  const inputTokens = result.totalUsage?.inputTokens ?? result.usage?.inputTokens ?? 0;
+  const outputTokens = result.totalUsage?.outputTokens ?? result.usage?.outputTokens ?? 0;
+  const estimatedCostUsd = (inputTokens / 1_000_000) * 0.3 + (outputTokens / 1_000_000) * 2.5;
+
+  console.log(
+    `[workflow-step] Extracted ${invoice.invoiceNumber} ($${invoice.totalAmount}) via vertex/${PRIMARY_MODEL} (latency=${modelLatencyMs}ms)`
+  );
+
+  return {
+    invoice,
+    po: lookedUpPo,
+    modelLatencyMs,
+    modelProvider: 'vertex',
+    modelVersion: PRIMARY_MODEL,
+    fallbackUsed: false,
+    inputTokens,
+    outputTokens,
+    estimatedCostUsd,
+    gatewayGenerationId: null,
+  };
+}
+
+/**
+ * Step 2 ("use step"): Persists durable approval state into BigQuery approval_events
+ * via Cloud Run so paused workflows appear in the Ops Triage UI and survive refreshes/deploys.
+ */
+async function persistApprovalEventStep(params: {
+  runId: string;
+  hookToken: string;
+  eventType: 'paused' | 'approved' | 'rejected';
+  invoice: ExtractedInvoice;
+  po: PurchaseOrder | null;
+  reason: string;
+  details: string;
+  gcsUri: string;
+  modelUsed: string;
+  fallbackUsed: boolean;
+  costUsd: number;
+  reviewer?: string;
+  reviewNote?: string;
+}): Promise<void> {
+  'use step';
+
+  console.log(
+    `[workflow-step] persistApprovalEventStep run=${params.runId} event=${params.eventType} invoice=${params.invoice.invoiceNumber}`
+  );
+
+  await recordApprovalEventOnGcp({
+    run_id: params.runId,
+    hook_token: params.hookToken,
+    event_type: params.eventType,
+    invoice_id: params.invoice.invoiceNumber,
+    po_number: params.invoice.poNumber,
+    vendor_name: params.invoice.vendorName,
+    invoice_amount: params.invoice.totalAmount,
+    po_amount: params.po ? params.po.expected_amount : null,
+    reason: params.reason,
+    details: params.details,
+    gcs_uri: params.gcsUri,
+    model_used: params.modelUsed,
+    fallback_used: params.fallbackUsed,
+    cost_usd: params.costUsd,
+    reviewer: params.reviewer ?? null,
+    review_note: params.reviewNote ?? null,
+    created_at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Step 3 ("use step"): Writes final reconciliation decision + apples-to-apples telemetry
+ * back to GCP BigQuery via Cloud Run POST /ledger.
+ */
+async function commitToBigQueryStep(params: {
+  runId: string;
+  invoice: ExtractedInvoice;
+  po: PurchaseOrder | null;
+  gcsUri: string;
+  status: 'auto_approved' | 'approved_by_human' | 'rejected';
+  approvedBy: string;
+  errorType: string | null;
+  extraction: ExtractionStepResult;
+  workflowStartedAtMs: number;
+  humanWaitMs: number | null;
+}): Promise<void> {
+  'use step';
+
+  const completedAt = new Date().toISOString();
+  const totalDurationMs = Math.max(1, Date.now() - params.workflowStartedAtMs);
+
+  console.log(
+    `[workflow-step] commitToBigQueryStep run=${params.runId} status=${params.status} invoice=${params.invoice.invoiceNumber}`
+  );
+
+  const shouldWriteLedger =
+    params.status === 'auto_approved' || params.status === 'approved_by_human';
+
+  await recordLedgerAndRunOnGcp({
+    ledger: shouldWriteLedger
+      ? {
+          run_id: params.runId,
+          invoice_id: params.invoice.invoiceNumber,
+          po_number: params.invoice.poNumber,
+          vendor_name: params.invoice.vendorName,
+          invoice_amount: params.invoice.totalAmount,
+          po_amount: params.po ? params.po.expected_amount : 0,
+          status: params.status,
+          gcs_uri: params.gcsUri,
+          approved_by: params.approvedBy,
+          processed_at: completedAt,
+        }
+      : undefined,
+    run: {
+      run_id: params.runId,
+      invoice_id: params.invoice.invoiceNumber,
+      po_number: params.invoice.poNumber,
+      gcs_uri: params.gcsUri,
+      pipeline_source: 'vercel_workflow',
+      status: params.status,
+      total_duration_ms: totalDurationMs,
+      model_latency_ms: params.extraction.modelLatencyMs,
+      human_wait_ms: params.humanWaitMs,
+      model_provider: params.extraction.modelProvider,
+      model_version: params.extraction.modelVersion,
+      fallback_used: params.extraction.fallbackUsed,
+      input_tokens: params.extraction.inputTokens,
+      output_tokens: params.extraction.outputTokens,
+      estimated_cost_usd: params.extraction.estimatedCostUsd,
+      retry_count: 0,
+      error_type: params.errorType,
+      created_at: new Date(params.workflowStartedAtMs).toISOString(),
+      completed_at: completedAt,
+    },
+  });
+}
+
+function evaluateReconciliationRules(
+  invoice: ExtractedInvoice,
+  po: PurchaseOrder | null,
+  thresholdUsd: number
+): { approved: boolean; reason: string; details: string } {
+  if (!po) {
+    return {
+      approved: false,
+      reason: 'po_not_found',
+      details: `Purchase Order ${invoice.poNumber} was not found in BigQuery`,
+    };
+  }
+  const diff = Math.abs(invoice.totalAmount - po.expected_amount);
+  if (diff >= 0.01) {
+    return {
+      approved: false,
+      reason: 'po_mismatch',
+      details: `Billed $${invoice.totalAmount.toFixed(2)} vs PO ${po.po_number} expected $${po.expected_amount.toFixed(2)} (diff $${diff.toFixed(2)})`,
+    };
+  }
+  if (invoice.totalAmount > thresholdUsd) {
+    return {
+      approved: false,
+      reason: 'over_threshold',
+      details: `Amount $${invoice.totalAmount.toFixed(2)} exceeds $${thresholdUsd.toFixed(2)} auto-approval limit`,
+    };
+  }
+  return {
+    approved: true,
+    reason: 'auto_approved',
+    details: `Exact match against ${po.po_number} within auto-approval limit`,
+  };
+}
+
+/**
+ * Durable Vercel Workflow ("use workflow"):
+ * Pure orchestration layer. Survives crashes, page reloads, and new deployments.
+ * Suspends at zero compute cost on exceptions via createHook() until Finance approves or rejects.
+ */
+export async function invoiceReconciliationWorkflow(input: InvoiceWorkflowInput) {
+  'use workflow';
+
+  const metadata = getWorkflowMetadata();
+  const runId = metadata.workflowRunId;
+  const workflowStartedAtMs = Date.now();
+  const thresholdUsd = 5000;
+
+  console.log(`[workflow] Started run=${runId} for ${input.gcsUri}`);
+
+  // Step 1: Extract structured fields via AI SDK + AI Gateway and look up PO on Cloud Run
+  const extraction = await extractAndLookupPoStep(input);
+
+  // Deterministic business-rule evaluation
+  const check = evaluateReconciliationRules(extraction.invoice, extraction.po, thresholdUsd);
+
+  if (check.approved) {
+    await commitToBigQueryStep({
+      runId,
+      invoice: extraction.invoice,
+      po: extraction.po,
+      gcsUri: input.gcsUri,
+      status: 'auto_approved',
+      approvedBy: 'vercel_workflow_auto',
+      errorType: null,
+      extraction,
+      workflowStartedAtMs,
+      humanWaitMs: null,
+    });
+    console.log(`[workflow] Completed run=${runId} (auto_approved)`);
+    return { runId, status: 'auto_approved', invoice: extraction.invoice };
+  }
+
+  // Exception path: create durable hook and commit registration BEFORE writing to BigQuery
+  // so the Ops Triage UI never races hook registration.
+  using hook = createHook<HumanDecisionPayload>({
+    token: `invoice:${runId}`,
+  });
+  await hook.getConflict();
+
+  const pauseStartedAtMs = Date.now();
+  await persistApprovalEventStep({
+    runId,
+    hookToken: hook.token,
+    eventType: 'paused',
+    invoice: extraction.invoice,
+    po: extraction.po,
+    reason: check.reason,
+    details: check.details,
+    gcsUri: input.gcsUri,
+    modelUsed: extraction.modelVersion,
+    fallbackUsed: extraction.fallbackUsed,
+    costUsd: extraction.estimatedCostUsd,
+  });
+
+  console.log(
+    `[workflow] Paused run=${runId} waiting for human approval on token=${hook.token} (${check.reason})`
+  );
+
+  // Suspends durably at zero compute cost until Finance clicks Approve or Reject
+  const humanDecision = await hook;
+  const humanWaitMs = Math.max(1, Date.now() - pauseStartedAtMs);
+
+  const finalStatus = humanDecision.approved ? 'approved_by_human' : 'rejected';
+
+  await persistApprovalEventStep({
+    runId,
+    hookToken: hook.token,
+    eventType: humanDecision.approved ? 'approved' : 'rejected',
+    invoice: extraction.invoice,
+    po: extraction.po,
+    reason: check.reason,
+    details: check.details,
+    gcsUri: input.gcsUri,
+    modelUsed: extraction.modelVersion,
+    fallbackUsed: extraction.fallbackUsed,
+    costUsd: extraction.estimatedCostUsd,
+    reviewer: humanDecision.reviewer || 'Finance Ops',
+    reviewNote: humanDecision.note || '',
+  });
+
+  await commitToBigQueryStep({
+    runId,
+    invoice: extraction.invoice,
+    po: extraction.po,
+    gcsUri: input.gcsUri,
+    status: finalStatus,
+    approvedBy: humanDecision.reviewer || 'Finance Ops',
+    errorType: check.reason,
+    extraction,
+    workflowStartedAtMs,
+    humanWaitMs,
+  });
+
+  console.log(
+    `[workflow] Resumed & completed run=${runId} (${finalStatus}, humanWait=${humanWaitMs}ms)`
+  );
+  return { runId, status: finalStatus, humanWaitMs };
+}
