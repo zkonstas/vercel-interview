@@ -28,7 +28,7 @@ export function renderHomePage(params: {
   exceptions: ExceptionRow[];
   runs: RunTelemetryRow[];
 }): string {
-  const { bucket, model, message, error, purchaseOrders, ledger, exceptions, runs } = params;
+  const { message, error, purchaseOrders, ledger, exceptions, runs } = params;
 
   return `<!doctype html>
 <html lang="en">
@@ -70,7 +70,6 @@ export function renderHomePage(params: {
     <header>
       <div>
         <h1>Northstar Freight — Invoice Reconciliation <span class="badge">Part 1: Current State (100% GCP)</span></h1>
-        <div class="sub">Upload PDF → <code>gs://${esc(bucket)}</code> → Eventarc → Cloud Run <code>/intake</code> → Vertex AI (<code>${esc(model)}</code>) → BigQuery</div>
       </div>
       <a href="/" class="btn btn-ghost">↻ Refresh BigQuery Tables</a>
     </header>
@@ -84,13 +83,10 @@ export function renderHomePage(params: {
         <input type="file" name="invoice" accept="application/pdf" required />
         <button type="submit">Upload PDF to GCS</button>
       </form>
-      <p class="sub" style="margin-bottom:0">
-        Uploading saves the raw PDF to GCS. <strong>Eventarc</strong> asynchronously fires <code>OBJECT_FINALIZE</code> to <code>POST /intake</code>—refresh after ~5–10 seconds to inspect the BigQuery result.
-      </p>
     </section>
 
     <section class="card">
-      <h2>2. Seeded Purchase Orders <code>finance_recon.purchase_orders</code></h2>
+      <h2>2. Purchase Orders <code>finance_recon.purchase_orders</code></h2>
       <table>
         <thead><tr><th>PO Number</th><th>Vendor</th><th>Expected Amount</th><th>Currency</th></tr></thead>
         <tbody>

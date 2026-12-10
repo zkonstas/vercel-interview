@@ -11,6 +11,9 @@ interface SampleInvoiceSpec {
   poNumber: string;
   lineItems: Array<{ description: string; qty: number; unitPrice: number }>;
   notes: string;
+  headerTitle?: string;
+  poLabel?: string;
+  totalLabel?: string;
 }
 
 const SAMPLES: SampleInvoiceSpec[] = [
@@ -51,6 +54,75 @@ const SAMPLES: SampleInvoiceSpec[] = [
     ],
     notes: 'Net 30. Matches PO-5003 ($6,400.00) but exceeds $5,000 Finance approval threshold.',
   },
+  {
+    filename: 'INV-104-clean-multi-item.pdf',
+    invoiceNumber: 'INV-104',
+    date: '2026-12-09',
+    vendorName: 'Acme Freight Logistics',
+    vendorAddress: '450 Harbor Blvd, Newark, NJ 07105',
+    poNumber: 'PO-5004',
+    lineItems: [
+      { description: 'Dedicated Box Truck Linehaul (Zone 2)', qty: 1, unitPrice: 750.0 },
+      { description: 'Liftgate Delivery & Dock Appointment Fee', qty: 2, unitPrice: 150.0 },
+      { description: 'Shrink-Wrap & Pallet Stabilization', qty: 10, unitPrice: 15.0 },
+    ],
+    notes: 'Net 30. Multi-line invoice totaling $1,200.00 — exact match for PO-5004.',
+  },
+  {
+    filename: 'INV-105-missing-po.pdf',
+    invoiceNumber: 'INV-105',
+    date: '2026-12-09',
+    vendorName: 'Atlas Customs Brokerage',
+    vendorAddress: '210 Trade Center Plaza, Savannah, GA 31401',
+    poNumber: 'PO-9999',
+    lineItems: [
+      { description: 'Customs Entry Filing & ISF Bond Clearance', qty: 1, unitPrice: 640.0 },
+      { description: 'Port Exam Coordination Fee', qty: 1, unitPrice: 250.0 },
+    ],
+    notes: 'Net 15. References PO-9999 which does not exist in BigQuery (tests po_not_found).',
+  },
+  {
+    filename: 'INV-106-subtle-mismatch.pdf',
+    invoiceNumber: 'INV-106',
+    date: '2026-12-09',
+    vendorName: 'Summit Cold Chain',
+    vendorAddress: '880 Glacier Way, Columbus, OH 43215',
+    poNumber: 'PO-5002',
+    lineItems: [
+      { description: 'Chilled Distribution Run — Midwest Corridor', qty: 16, unitPrice: 200.0 },
+      { description: 'Dock Detention Charge (45 mins)', qty: 1, unitPrice: 45.5 },
+    ],
+    notes: 'Net 30. Subtle $45.50 overage ($3,245.50 vs PO-5002 $3,200.00).',
+  },
+  {
+    filename: 'INV-107-high-value-multi.pdf',
+    invoiceNumber: 'INV-107',
+    date: '2026-12-09',
+    vendorName: 'Pacific Container Corp',
+    vendorAddress: '1200 Portside Dr, Long Beach, CA 90802',
+    poNumber: 'PO-5003',
+    lineItems: [
+      { description: 'Ocean Port Drayage (Long Beach -> Inland Depot)', qty: 7, unitPrice: 800.0 },
+      { description: 'Tri-Axle Chassis Split & Hazmat Placard Handling', qty: 2, unitPrice: 400.0 },
+    ],
+    notes: 'Net 30. Multi-line match for PO-5003 ($6,400.00) — exceeds $5,000 approval threshold.',
+  },
+  {
+    filename: 'INV-108-alt-format-discount.pdf',
+    invoiceNumber: 'INV-108',
+    date: '2026-12-09',
+    vendorName: 'Midwest Express Haulage',
+    vendorAddress: '95 Freight Terminal Rd, Indianapolis, IN 46241',
+    poNumber: 'PO-5001',
+    headerTitle: 'FREIGHT BILLING STATEMENT',
+    poLabel: 'Customer Order Ref:',
+    totalLabel: 'AMOUNT PAYABLE (USD):',
+    lineItems: [
+      { description: 'Expedited LTL Corridor Shipment (CHI -> IND)', qty: 1, unitPrice: 1300.0 },
+      { description: 'Preferred Carrier Volume Rebate (Credit)', qty: 1, unitPrice: -100.0 },
+    ],
+    notes: 'Non-standard template wording with credit line (-$100.00); net payable $1,200.00 matches PO-5001.',
+  },
 ];
 
 async function buildInvoicePdf(spec: SampleInvoiceSpec, outDir: string): Promise<string> {
@@ -60,12 +132,12 @@ async function buildInvoicePdf(spec: SampleInvoiceSpec, outDir: string): Promise
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
   let y = 735;
-  page.drawText('VENDOR INVOICE', { x: 50, y, size: 22, font: bold, color: rgb(0.1, 0.2, 0.45) });
+  page.drawText(spec.headerTitle ?? 'VENDOR INVOICE', { x: 50, y, size: 20, font: bold, color: rgb(0.1, 0.2, 0.45) });
   page.drawText(`Invoice #: ${spec.invoiceNumber}`, { x: 400, y: y + 4, size: 12, font: bold });
   y -= 20;
   page.drawText(`Date: ${spec.date}`, { x: 400, y, size: 11, font });
   y -= 18;
-  page.drawText(`PO Reference: ${spec.poNumber}`, { x: 400, y, size: 11, font: bold });
+  page.drawText(`${spec.poLabel ?? 'PO Reference:'} ${spec.poNumber}`, { x: 400, y, size: 11, font: bold });
 
   y = 680;
   page.drawText('FROM:', { x: 50, y, size: 10, font: bold, color: rgb(0.4, 0.4, 0.4) });
@@ -103,10 +175,10 @@ async function buildInvoicePdf(spec: SampleInvoiceSpec, outDir: string): Promise
   }
 
   y -= 28;
-  page.drawLine({ start: { x: 350, y }, end: { x: 562, y }, thickness: 1, color: rgb(0.2, 0.2, 0.2) });
+  page.drawLine({ start: { x: 340, y }, end: { x: 562, y }, thickness: 1, color: rgb(0.2, 0.2, 0.2) });
   y -= 22;
-  page.drawText('TOTAL DUE (USD):', { x: 350, y, size: 12, font: bold });
-  page.drawText(`$${total.toFixed(2)}`, { x: 485, y, size: 13, font: bold, color: rgb(0.1, 0.2, 0.45) });
+  page.drawText(spec.totalLabel ?? 'TOTAL DUE (USD):', { x: 340, y, size: 11, font: bold });
+  page.drawText(`$${total.toFixed(2)}`, { x: 495, y, size: 13, font: bold, color: rgb(0.1, 0.2, 0.45) });
 
   y -= 50;
   page.drawText('Notes:', { x: 50, y, size: 10, font: bold });
