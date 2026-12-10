@@ -33,17 +33,22 @@ export async function POST(request: Request) {
       );
     }
 
+    const simulatePrimaryFailure = body.objectName.toLowerCase().includes('failover-');
+
     const input: InvoiceWorkflowInput = {
       bucket: body.bucket,
       objectName: body.objectName,
       gcsUri: body.gcsUri,
       signedUrl: body.signedUrl,
+      simulatePrimaryFailure,
     };
 
     const run = await start(invoiceReconciliationWorkflow, [input]);
-    console.log(`[api/intake] Started workflow runId=${run.runId} for ${body.gcsUri}`);
+    console.log(
+      `[api/intake] Started workflow runId=${run.runId} for ${body.gcsUri} (failover=${simulatePrimaryFailure})`
+    );
 
-    return Response.json({ ok: true, runId: run.runId });
+    return Response.json({ ok: true, runId: run.runId, simulatePrimaryFailure });
   } catch (err) {
     console.error('[api/intake] Failed to start workflow:', err);
     return Response.json({ error: (err as Error).message }, { status: 500 });

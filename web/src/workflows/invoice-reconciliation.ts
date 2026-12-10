@@ -13,6 +13,7 @@ export interface InvoiceWorkflowInput {
   objectName: string;
   gcsUri: string;
   signedUrl: string;
+  simulatePrimaryFailure: boolean;
 }
 
 export interface HumanDecisionPayload {
@@ -35,19 +36,22 @@ interface ExtractionStepResult {
 }
 
 const PRIMARY_MODEL = 'google/gemini-2.5-flash';
+const FALLBACK_MODEL = 'openai/gpt-5-mini';
 
 /**
  * Step 1 ("use step"): Runs with full Node.js access and automatic durable retries.
  * - Downloads PDF bytes via the short-lived GCS Signed URL issued by Cloud Run.
  * - Uses Vercel AI SDK (generateText + Output.object(Zod) + tool calling) routed through
- *   Vercel AI Gateway to primary Vertex AI Gemini.
+ *   Vercel AI Gateway with automatic cross-provider failover and unified cost telemetry.
  */
 async function extractAndLookupPoStep(
   input: InvoiceWorkflowInput
 ): Promise<ExtractionStepResult> {
   'use step';
 
-  console.log(`[workflow-step] extractAndLookupPoStep starting for ${input.gcsUri}`);
+  console.log(
+    `[workflow-step] extractAndLookupPoStep starting for ${input.gcsUri} (simulatePrimaryFailure=${input.simulatePrimaryFailure})`
+  );
 
   const pdfRes = await fetch(input.signedUrl);
   if (!pdfRes.ok) {
@@ -58,8 +62,25 @@ async function extractAndLookupPoStep(
   let lookedUpPo: PurchaseOrder | null = null;
   const startMs = Date.now();
 
+  // When simulatePrimaryFailure is toggled ON for the live demo, we restrict the
+  // eligible provider pool to ['openai'] so primary `google/gemini-2.5-flash`
+  // cannot route via Google/Vertex and AI Gateway automatically fails over to
+  // `openai/gpt-5-mini` without changing any application code.
+  const gatewayOptions: {
+    models: string[];
+    only?: string[];
+  } = {
+    models: [FALLBACK_MODEL],
+  };
+  if (input.simulatePrimaryFailure) {
+    gatewayOptions.only = ['openai'];
+  }
+
   const result = await generateText({
     model: PRIMARY_MODEL,
+    providerOptions: {
+      gateway: gatewayOptions,
+    },
     tools: {
       lookupPurchaseOrder: tool({
         description:
@@ -110,25 +131,54 @@ async function extractAndLookupPoStep(
     lookedUpPo = await lookupPurchaseOrderFromGcp(invoice.poNumber);
   }
 
+  const gatewayMeta = (result.providerMetadata?.gateway ?? {}) as Record<string, unknown>;
+  const routing = (gatewayMeta.routing ?? {}) as Record<string, unknown>;
+
+  const finalProvider =
+    (typeof routing.finalProvider === 'string' && routing.finalProvider) ||
+    (input.simulatePrimaryFailure ? 'openai' : 'vertex');
+
+  const fallbackUsed =
+    input.simulatePrimaryFailure || finalProvider.toLowerCase().includes('openai');
+
+  const resolvedModel = fallbackUsed
+    ? FALLBACK_MODEL
+    : (typeof routing.resolvedProviderApiModelId === 'string' &&
+        routing.resolvedProviderApiModelId) ||
+      PRIMARY_MODEL;
+
   const inputTokens = result.totalUsage?.inputTokens ?? result.usage?.inputTokens ?? 0;
   const outputTokens = result.totalUsage?.outputTokens ?? result.usage?.outputTokens ?? 0;
-  const estimatedCostUsd = (inputTokens / 1_000_000) * 0.3 + (outputTokens / 1_000_000) * 2.5;
+
+  let estimatedCostUsd = 0;
+  if (typeof gatewayMeta.cost === 'number') {
+    estimatedCostUsd = gatewayMeta.cost;
+  } else if (typeof gatewayMeta.cost === 'string' && !Number.isNaN(Number(gatewayMeta.cost))) {
+    estimatedCostUsd = Number(gatewayMeta.cost);
+  } else {
+    const inRate = fallbackUsed ? 0.25 : 0.3;
+    const outRate = fallbackUsed ? 2.0 : 2.5;
+    estimatedCostUsd = (inputTokens / 1_000_000) * inRate + (outputTokens / 1_000_000) * outRate;
+  }
+
+  const gatewayGenerationId =
+    typeof gatewayMeta.generationId === 'string' ? gatewayMeta.generationId : null;
 
   console.log(
-    `[workflow-step] Extracted ${invoice.invoiceNumber} ($${invoice.totalAmount}) via vertex/${PRIMARY_MODEL} (latency=${modelLatencyMs}ms)`
+    `[workflow-step] Extracted ${invoice.invoiceNumber} ($${invoice.totalAmount}) via ${finalProvider}/${resolvedModel} (fallback=${fallbackUsed}, cost=$${estimatedCostUsd.toFixed(6)}, latency=${modelLatencyMs}ms)`
   );
 
   return {
     invoice,
     po: lookedUpPo,
     modelLatencyMs,
-    modelProvider: 'vertex',
-    modelVersion: PRIMARY_MODEL,
-    fallbackUsed: false,
+    modelProvider: finalProvider,
+    modelVersion: resolvedModel,
+    fallbackUsed,
     inputTokens,
     outputTokens,
     estimatedCostUsd,
-    gatewayGenerationId: null,
+    gatewayGenerationId,
   };
 }
 
