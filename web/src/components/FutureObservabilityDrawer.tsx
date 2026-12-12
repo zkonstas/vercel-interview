@@ -601,176 +601,243 @@ export function FutureObservabilityDrawer({
               <span className="text-[12px] leading-[16px] text-[#666666]">{s.pipelineHint}</span>
             </div>
 
-            {/* Google Cloud Band */}
-            <div className="rounded-[8px] border border-[#eaeaea] bg-[#fafafa] px-3.5 py-2.5">
-              <div className="mb-2 flex items-center gap-2 text-[11px] leading-[14px] font-medium text-[#4d4d4d]">
+            {/* Desktop Unified Cross-Cloud Diagram (Arrows Connect Node-to-Node Across Cloud Borders) */}
+            <div className="hidden md:grid md:grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)_72px_minmax(0,1fr)] md:gap-x-1 md:px-3.5">
+              {/* Google Cloud Outer Band Backdrop (Rows 1-4) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none z-0 -mx-3.5 col-start-1 col-end-6 row-start-1 row-end-5 rounded-[8px] border border-[#eaeaea] bg-[#fafafa]"
+              />
+
+              {/* Row 1: Google Cloud Band Header */}
+              <div className="z-10 col-start-1 col-end-6 row-start-1 flex items-center gap-2 pt-2.5 pb-2 text-[11px] leading-[14px] font-medium">
                 <span className="text-[#171717]">Google Cloud</span>
                 <span className="text-[#666666]">Stays in Place</span>
               </div>
 
-              <div className="grid grid-cols-1 items-center gap-y-2 md:grid-cols-[minmax(0,1fr)_68px_minmax(0,1fr)_68px_minmax(0,1fr)] md:gap-x-1">
-                <div className="md:col-start-1 md:row-start-1">
-                  <ArchNode title="Cloud Storage" state={s.gcs} />
-                </div>
-
-                <div
-                  className={`hidden flex-col items-center justify-center gap-0.5 md:col-start-2 md:row-start-1 md:flex ${connColorClass(
-                    s.eventarc
-                  )}`}
-                  aria-hidden="true"
-                >
-                  <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                    1. Eventarc
-                  </span>
-                  <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
-                    <path d="M2 5H50" stroke="currentColor" strokeWidth="1.3" />
-                    <path d="M47 2L53 5L47 8Z" fill="currentColor" />
-                  </svg>
-                </div>
-
-                <div className="md:col-start-3 md:row-start-1">
-                  <ArchNode title="Cloud Run" state={s.cloudRun} />
-                </div>
-
-                <div
-                  className={`hidden flex-col items-center justify-center gap-0.5 md:col-start-4 md:row-start-1 md:flex ${connColorClass(
-                    s.bqConn
-                  )}`}
-                  aria-hidden="true"
-                >
-                  <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                    POs &amp; Ledger
-                  </span>
-                  <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
-                    <path d="M8 2L2 5L8 8Z" fill="currentColor" />
-                    <path d="M8 5H48" stroke="currentColor" strokeWidth="1.3" />
-                    <path d="M48 2L54 5L48 8Z" fill="currentColor" />
-                  </svg>
-                </div>
-
-                <div className="md:col-start-5 md:row-start-1">
-                  <ArchNode title="BigQuery" state={s.bigquery} />
-                </div>
-
-                <div className="md:col-start-5 md:row-start-2">
-                  <ArchNode title="Agent Platform" state={s.agentPlatform} />
-                </div>
-              </div>
-            </div>
-
-            {/* Cross-Cloud Connectors (GCP <-> Vercel) */}
-            <div
-              className="hidden grid-cols-[minmax(0,1fr)_68px_minmax(0,1fr)_68px_minmax(0,1fr)] gap-x-1 px-3.5 py-1 md:grid"
-              aria-hidden="true"
-            >
-              <div
-                className={`col-start-3 flex items-center justify-center gap-2 ${connColorClass(
-                  s.bridgeConn
-                )}`}
-              >
-                <svg width="10" height="24" viewBox="0 0 10 24" fill="none">
-                  <path d="M2 6L5 1L8 6Z" fill="currentColor" />
-                  <path d="M5 6V18" stroke="currentColor" strokeWidth="1.3" />
-                  <path d="M2 18L5 23L8 18Z" fill="currentColor" />
-                </svg>
-                <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                  2. Intake · 4. PO · 7. Ledger
-                </span>
+              {/* Row 2: Cloud Storage -> Cloud Run <-> BigQuery */}
+              <div className="z-10 col-start-1 row-start-2">
+                <ArchNode title="Cloud Storage" state={s.gcs} />
               </div>
 
               <div
-                className={`col-start-5 flex items-center justify-center gap-2 ${connColorClass(
-                  s.vertexConn
+                className={`z-10 col-start-2 row-start-2 flex flex-col items-center justify-center gap-0.5 ${connColorClass(
+                  s.eventarc
                 )}`}
+                aria-hidden="true"
               >
-                <svg width="10" height="24" viewBox="0 0 10 24" fill="none">
-                  <path d="M2 6L5 1L8 6Z" fill="currentColor" />
-                  <path d="M5 6V22" stroke="currentColor" strokeWidth="1.3" />
-                </svg>
                 <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                  Primary (BYOK)
+                  1. Eventarc
                 </span>
+                <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
+                  <path d="M2 5H50" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M47 2L53 5L47 8Z" fill="currentColor" />
+                </svg>
               </div>
-            </div>
 
-            {/* Vercel Band */}
-            <div className="mt-2 rounded-[8px] border border-[#171717] bg-white px-3.5 py-2.5 md:mt-0">
-              <div className="mb-2 flex items-center gap-2 text-[11px] leading-[14px] font-medium">
+              <div className="z-10 col-start-3 row-start-2">
+                <ArchNode title="Cloud Run" state={s.cloudRun} />
+              </div>
+
+              <div
+                className={`z-10 col-start-4 row-start-2 flex flex-col items-center justify-center gap-0.5 ${connColorClass(
+                  s.bqConn
+                )}`}
+                aria-hidden="true"
+              >
+                <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
+                  POs &amp; Ledger
+                </span>
+                <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
+                  <path d="M8 2L2 5L8 8Z" fill="currentColor" />
+                  <path d="M8 5H48" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M48 2L54 5L48 8Z" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div className="z-10 col-start-5 row-start-2">
+                <ArchNode title="BigQuery" state={s.bigquery} />
+              </div>
+
+              {/* Row 3: Agent Platform (Below BigQuery, Inside Google Cloud Band) */}
+              <div className="z-10 col-start-5 row-start-3 pt-2.5">
+                <ArchNode title="Agent Platform" state={s.agentPlatform} />
+              </div>
+
+              {/* Row 4: Google Cloud Band Bottom Inner Padding */}
+              <div aria-hidden="true" className="col-start-1 col-end-6 row-start-4 h-3" />
+
+              {/* Row 5: Inter-Cloud Space Between Google Cloud and Vercel Bands */}
+              <div aria-hidden="true" className="col-start-1 col-end-6 row-start-5 h-10" />
+
+              {/* Vercel Outer Band Backdrop (Rows 6-8) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none z-0 -mx-3.5 col-start-1 col-end-6 row-start-6 row-end-9 rounded-[8px] border border-[#171717] bg-white"
+              />
+
+              {/* Row 6: Vercel Band Header */}
+              <div className="z-10 col-start-1 col-end-3 row-start-6 flex items-center gap-2 pt-2.5 pb-2 text-[11px] leading-[14px] font-medium whitespace-nowrap">
                 <span className="text-[#171717]">Vercel</span>
                 <span className="text-[#666666]">Fluid Compute · Durable AI &amp; Ops Layer</span>
               </div>
 
-              <div className="grid grid-cols-1 items-center gap-y-2 md:grid-cols-[minmax(0,1fr)_68px_minmax(0,1fr)_68px_minmax(0,1fr)] md:gap-x-1">
-                <div className="md:col-start-1">
-                  <ArchNode title="Ops Triage UI" state={s.opsUi} />
-                </div>
-
-                <div
-                  className={`hidden flex-col items-center justify-center gap-0.5 md:col-start-2 md:flex ${connColorClass(
-                    s.hitlConn
-                  )}`}
-                  aria-hidden="true"
-                >
-                  <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                    5. Pause · 6. Act
-                  </span>
-                  <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
-                    <path d="M8 2L2 5L8 8Z" fill="currentColor" />
-                    <path d="M8 5H48" stroke="currentColor" strokeWidth="1.3" />
-                    <path d="M48 2L54 5L48 8Z" fill="currentColor" />
-                  </svg>
-                </div>
-
-                <div className="md:col-start-3">
-                  <ArchNode title="Vercel Workflows & AI SDK" state={s.workflow} />
-                </div>
-
-                <div
-                  className={`hidden flex-col items-center justify-center gap-0.5 md:col-start-4 md:flex ${connColorClass(
-                    s.modelConn
-                  )}`}
-                  aria-hidden="true"
-                >
-                  <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                    3. Model Call
-                  </span>
-                  <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
-                    <path d="M2 5H50" stroke="currentColor" strokeWidth="1.3" />
-                    <path d="M47 2L53 5L47 8Z" fill="currentColor" />
-                  </svg>
-                </div>
-
-                <div className="md:col-start-5">
-                  <ArchNode title="AI Gateway" state={s.aiGateway} />
-                </div>
+              {/* Row 7: Ops Triage UI <-> Vercel Workflows & AI SDK -> AI Gateway */}
+              <div className="z-10 col-start-1 row-start-7">
+                <ArchNode title="Ops Triage UI" state={s.opsUi} />
               </div>
-            </div>
 
-            {/* Automatic Failover Provider (Below AI Gateway) */}
-            <div className="grid grid-cols-1 gap-y-1 px-3.5 pt-1 md:grid-cols-[minmax(0,1fr)_68px_minmax(0,1fr)_68px_minmax(0,1fr)] md:gap-x-1">
               <div
-                className={`hidden items-center justify-center gap-2 py-0.5 md:col-start-5 md:flex ${connColorClass(
-                  s.openaiConn
+                className={`z-10 col-start-2 row-start-7 flex flex-col items-center justify-center gap-0.5 ${connColorClass(
+                  s.hitlConn
                 )}`}
                 aria-hidden="true"
               >
-                <svg width="10" height="20" viewBox="0 0 10 20" fill="none">
-                  <path
-                    d="M5 1V14"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeDasharray="2.5 2.5"
-                  />
-                  <path d="M2 14L5 19L8 14Z" fill="currentColor" />
-                </svg>
                 <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
-                  Auto-Failover
+                  5. Pause · 6. Act
+                </span>
+                <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
+                  <path d="M8 2L2 5L8 8Z" fill="currentColor" />
+                  <path d="M8 5H48" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M48 2L54 5L48 8Z" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div className="z-10 col-start-3 row-start-7">
+                <ArchNode title="Vercel Workflows & AI SDK" state={s.workflow} />
+              </div>
+
+              <div
+                className={`z-10 col-start-4 row-start-7 flex flex-col items-center justify-center gap-0.5 ${connColorClass(
+                  s.modelConn
+                )}`}
+                aria-hidden="true"
+              >
+                <span className="text-[10px] leading-[13px] font-medium whitespace-nowrap">
+                  3. Model Call
+                </span>
+                <svg width="56" height="10" viewBox="0 0 56 10" fill="none">
+                  <path d="M2 5H50" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M47 2L53 5L47 8Z" fill="currentColor" />
+                </svg>
+              </div>
+
+              <div className="z-10 col-start-5 row-start-7">
+                <ArchNode title="AI Gateway" state={s.aiGateway} />
+              </div>
+
+              {/* Row 8: Vercel Band Bottom Inner Padding */}
+              <div aria-hidden="true" className="col-start-1 col-end-6 row-start-8 h-3" />
+
+              {/* Row 9: Space Between Vercel Band and OpenAI Failover Box */}
+              <div aria-hidden="true" className="col-start-1 col-end-6 row-start-9 h-9" />
+
+              {/* Row 10: OpenAI GPT-5 mini Failover Node */}
+              <div className="z-10 col-start-5 row-start-10">
+                <ArchNode title="OpenAI GPT-5 mini" state={s.openai} dashed />
+              </div>
+
+              {/* Continuous Vertical Arrow 1: Cloud Run <-> Vercel Workflows & AI SDK (Rows 3-6) */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none z-10 col-start-3 row-start-3 row-end-7 flex flex-col items-center py-0.5 ${connColorClass(
+                  s.bridgeConn
+                )}`}
+              >
+                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" className="shrink-0">
+                  <path d="M1.5 6L5 0.5L8.5 6Z" fill="currentColor" />
+                </svg>
+                <div className="w-[1.5px] flex-1 bg-current" />
+                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" className="shrink-0">
+                  <path d="M1.5 0L5 5.5L8.5 0Z" fill="currentColor" />
+                </svg>
+              </div>
+              <div
+                aria-hidden="true"
+                className={`z-20 col-start-3 row-start-5 flex items-center justify-center ${connColorClass(
+                  s.bridgeConn
+                )}`}
+              >
+                <span className="rounded border border-[#eaeaea] bg-white px-2 py-0.5 text-[10px] leading-[13px] font-medium whitespace-nowrap">
+                  2. Intake · 4. PO · 7. Ledger
                 </span>
               </div>
 
-              <div className="md:col-start-5">
-                <ArchNode title="OpenAI GPT-5 mini" state={s.openai} dashed />
+              {/* Continuous Vertical Arrow 2: AI Gateway -> Agent Platform (Rows 4-6) */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none z-10 col-start-5 row-start-4 row-end-7 flex flex-col items-center pt-0.5 ${connColorClass(
+                  s.vertexConn
+                )}`}
+              >
+                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" className="shrink-0">
+                  <path d="M1.5 6L5 0.5L8.5 6Z" fill="currentColor" />
+                </svg>
+                <div className="w-[1.5px] flex-1 bg-current" />
               </div>
+              <div
+                aria-hidden="true"
+                className={`z-20 col-start-5 row-start-5 flex items-center justify-center ${connColorClass(
+                  s.vertexConn
+                )}`}
+              >
+                <span className="rounded border border-[#eaeaea] bg-white px-2 py-0.5 text-[10px] leading-[13px] font-medium whitespace-nowrap">
+                  Primary (BYOK)
+                </span>
+              </div>
+
+              {/* Continuous Vertical Dashed Arrow 3: AI Gateway -> OpenAI GPT-5 mini (Rows 8-9) */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none z-10 col-start-5 row-start-8 row-end-10 flex flex-col items-center pb-0.5 ${connColorClass(
+                  s.openaiConn
+                )}`}
+              >
+                <div className="w-0 flex-1 border-l-[1.5px] border-dashed border-current" />
+                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" className="shrink-0">
+                  <path d="M1.5 0L5 5.5L8.5 0Z" fill="currentColor" />
+                </svg>
+              </div>
+              <div
+                aria-hidden="true"
+                className={`z-20 col-start-5 row-start-9 flex items-center justify-center ${connColorClass(
+                  s.openaiConn
+                )}`}
+              >
+                <span className="rounded border border-[#eaeaea] bg-white px-2 py-0.5 text-[10px] leading-[13px] font-medium whitespace-nowrap">
+                  Auto-Failover
+                </span>
+              </div>
+            </div>
+
+            {/* Mobile Stacked Fallback */}
+            <div className="flex flex-col gap-2 md:hidden">
+              <div className="rounded-[8px] border border-[#eaeaea] bg-[#fafafa] px-3.5 py-2.5">
+                <div className="mb-2 flex items-center gap-2 text-[11px] leading-[14px] font-medium">
+                  <span className="text-[#171717]">Google Cloud</span>
+                  <span className="text-[#666666]">Stays in Place</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  <ArchNode title="Cloud Storage" state={s.gcs} />
+                  <ArchNode title="Cloud Run" state={s.cloudRun} />
+                  <ArchNode title="BigQuery" state={s.bigquery} />
+                  <ArchNode title="Agent Platform" state={s.agentPlatform} />
+                </div>
+              </div>
+
+              <div className="rounded-[8px] border border-[#171717] bg-white px-3.5 py-2.5">
+                <div className="mb-2 flex items-center gap-2 text-[11px] leading-[14px] font-medium">
+                  <span className="text-[#171717]">Vercel</span>
+                  <span className="text-[#666666]">Fluid Compute · Durable AI &amp; Ops Layer</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  <ArchNode title="Ops Triage UI" state={s.opsUi} />
+                  <ArchNode title="Vercel Workflows & AI SDK" state={s.workflow} />
+                  <ArchNode title="AI Gateway" state={s.aiGateway} />
+                </div>
+              </div>
+
+              <ArchNode title="OpenAI GPT-5 mini" state={s.openai} dashed />
             </div>
           </div>
         </div>
