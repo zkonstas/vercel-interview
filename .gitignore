@@ -7,3 +7,5 @@ dist/
 !.env.example
 .DS_Store
 *.log
+*.tsbuildinfo
+web/AGENTS.md

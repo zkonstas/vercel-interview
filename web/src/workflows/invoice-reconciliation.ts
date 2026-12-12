@@ -103,9 +103,9 @@ async function extractAndLookupPoStep(
   const startMs = Date.now();
 
   // When simulatePrimaryFailure is toggled ON for the live demo, we restrict the
-  // eligible provider pool to ['openai'] so primary `google/gemini-3.5-flash`
-  // cannot route via Google/Vertex and AI Gateway automatically fails over to
-  // `openai/gpt-5-mini` without changing any application code.
+  // eligible provider pool to ['azure', 'openai'] (excluding Google/Vertex) so
+  // primary `google/gemini-3.5-flash` cannot route via Vertex and AI Gateway
+  // automatically fails over to `openai/gpt-5-mini` without changing app code.
   const gatewayOptions: {
     models: string[];
     only?: string[];
@@ -113,7 +113,7 @@ async function extractAndLookupPoStep(
     models: [FALLBACK_MODEL],
   };
   if (input.simulatePrimaryFailure) {
-    gatewayOptions.only = ['openai'];
+    gatewayOptions.only = ['azure', 'openai'];
   }
 
   const result = await generateText({
@@ -188,10 +188,13 @@ async function extractAndLookupPoStep(
 
   const finalProvider =
     (typeof routing.finalProvider === 'string' && routing.finalProvider) ||
-    (input.simulatePrimaryFailure ? 'openai' : 'vertex');
+    (input.simulatePrimaryFailure ? 'azure' : 'vertex');
 
+  const providerLower = finalProvider.toLowerCase();
   const fallbackUsed =
-    input.simulatePrimaryFailure || finalProvider.toLowerCase().includes('openai');
+    input.simulatePrimaryFailure ||
+    providerLower.includes('openai') ||
+    providerLower.includes('azure');
 
   const resolvedModel = fallbackUsed
     ? FALLBACK_MODEL
@@ -412,6 +415,13 @@ async function commitToBigQueryStep(params: {
   });
 }
 
+function fmtMoney(amount: number): string {
+  return `$${amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 function evaluateReconciliationRules(
   invoice: ExtractedInvoice,
   po: PurchaseOrder | null,
@@ -421,7 +431,7 @@ function evaluateReconciliationRules(
     return {
       approved: false,
       reason: 'po_not_found',
-      details: `Purchase Order ${invoice.poNumber} was not found in BigQuery`,
+      details: `Purchase Order ${invoice.poNumber} was not found`,
     };
   }
   const diff = Math.abs(invoice.totalAmount - po.expected_amount);
@@ -429,14 +439,14 @@ function evaluateReconciliationRules(
     return {
       approved: false,
       reason: 'po_mismatch',
-      details: `Billed $${invoice.totalAmount.toFixed(2)} vs PO ${po.po_number} expected $${po.expected_amount.toFixed(2)} (diff $${diff.toFixed(2)})`,
+      details: `Billed ${fmtMoney(invoice.totalAmount)} vs PO ${po.po_number} expected ${fmtMoney(po.expected_amount)} (${fmtMoney(diff)} difference)`,
     };
   }
   if (invoice.totalAmount > thresholdUsd) {
     return {
       approved: false,
       reason: 'over_threshold',
-      details: `Amount $${invoice.totalAmount.toFixed(2)} exceeds $${thresholdUsd.toFixed(2)} auto-approval limit`,
+      details: `Amount ${fmtMoney(invoice.totalAmount)} exceeds ${fmtMoney(thresholdUsd)} auto-approval limit`,
     };
   }
   return {

@@ -148,3 +148,16 @@ export interface DashboardSnapshot {
   runs: RunTelemetry[];
   comparison: PipelineComparison[];
 }
+
+export interface ActiveFlight {
+  kind: 'uploading' | 'resuming';
+  invoiceHint: string;
+  objectName?: string;
+  fileName?: string;
+  simulateFailover: boolean;
+  startedAtMs: number;
+  baselineRunIds: string[];
+  baselinePendingIds: string[];
+  targetRunId?: string;
+  decision?: 'approved' | 'rejected';
+}

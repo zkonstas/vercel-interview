@@ -17,7 +17,7 @@ Reference architecture and live demo showing a phased modernization from a **100
   - **Vercel Workflows (`"use workflow"`, `"use step"`, `createHook()` / `resumeHook()`, Durable Streams `getWritable()` / `getReadable()`):** Durable orchestration with automatic retries, idempotent start hooks (`gcs:<objectName>`), zero-compute human approval pauses that survive page reloads and deployments, and real-time stage streaming.
   - **Vercel AI SDK (`generateText`, `Output.object(InvoiceSchema)`, `tool()`):** Single provider-agnostic Zod schema and `lookupPurchaseOrder` tool calling across the GCP boundary.
   - **Vercel AI Gateway (with Vertex BYOK):** Unified endpoint routing to `google/gemini-3.5-flash` via Google Vertex AI BYOK (preserving existing GCP committed spend at 0% Vercel markup) with automatic cross-provider failover to `openai/gpt-5-mini` and per-run cost/latency attribution.
-  - **Next.js 16 on Fluid Compute:** 2-column Ops Triage UI (**Controls | Observability**) with a full-width 6-stage live tracker, one-click sample PDFs, simulated Gemini outage toggle, durable approval queue, and one-click **Reset Demo**.
+  - **Next.js 16 on Fluid Compute:** Minimal Geist invoice reconciliation UI with 1-click sample PDFs, simulated Gemini outage toggle, durable **Human approvals required** table, one-click **Reset demo**, and a collapsible bottom **Observability** drawer showing live cross-cloud system activity.
 
 ---
 
@@ -44,8 +44,8 @@ Reference architecture and live demo showing a phased modernization from a **100
 
 | Flow | Sample | Model / Provider | Outcome | Notes |
 |---|---|---|---|---|
-| Clean match | `INV-104` (`PO-5004`, `$1,200`) | `google/gemini-2.5-flash` (`vertex`) | `auto_approved` | AI SDK `lookupPurchaseOrder` → Cloud Run → BigQuery (`$0.00173`) |
-| Cross-provider failover | `INV-104` (Gemini Outage ON) | `openai/gpt-5-mini` (`openai`) | `auto_approved` | Automatic AI Gateway failover (`fallback_used: true`, `$0.00110`) |
-| Durable human approval | `INV-106` (`PO-5006`, `$3,245.50` vs `$3,200`) | `google/gemini-2.5-flash` (`vertex`) | `approved_by_human` | Paused 60.3s at zero compute via `createHook()`, resumed via `resumeHook()` |
-| Over-threshold sign-off | `INV-107` (`PO-5007`, `$6,400` > `$5k`) | `google/gemini-2.5-flash` (`vertex`) | `approved_by_human` | Paused durably across reloads, written to `invoice_ledger` on approval |
-| Missing PO | `INV-105` (`PO-9999`, `$890`) | `google/gemini-2.5-flash` (`vertex`) | `rejected` | Paused with missing-PO warning; rejected cleanly in audit log |
+| Clean match | `INV-104` (`PO-5004`, `$1,200`) | `google/gemini-3.5-flash` (`vertex` BYOK) | `auto_approved` | AI SDK `lookupPurchaseOrder` → Cloud Run → BigQuery (`$0` Vercel BYOK) |
+| Cross-provider failover | `INV-104` (Gemini Outage ON) | `openai/gpt-5-mini` (`azure`) | `auto_approved` | Automatic AI Gateway failover (`fallback_used: true`, `$0.00110`) |
+| Durable human approval | `INV-106` (`PO-5006`, `$3,245.50` vs `$3,200`) | `google/gemini-3.5-flash` (`vertex` BYOK) | `approved_by_human` | Paused at zero compute via `createHook()`, resumed via `resumeHook()` |
+| Over-threshold sign-off | `INV-107` (`PO-5007`, `$6,400` > `$5k`) | `google/gemini-3.5-flash` (`vertex` BYOK) | `approved_by_human` | Paused durably across reloads, written to `invoice_ledger` on approval |
+| Missing PO | `INV-105` (`PO-9999`, `$890`) | `google/gemini-3.5-flash` (`vertex` BYOK) | `rejected` | Paused with missing-PO warning; rejected cleanly in audit log |

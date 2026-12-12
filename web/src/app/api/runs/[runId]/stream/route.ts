@@ -1,4 +1,5 @@
 import { getRun } from 'workflow/api';
+import { createLocalPreviewStreamResponse, isLocalPreview } from '@/lib/local-preview';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +16,10 @@ export async function GET(
   { params }: { params: Promise<{ runId: string }> }
 ) {
   const { runId } = await params;
+
+  if (isLocalPreview()) {
+    return createLocalPreviewStreamResponse(runId);
+  }
   const { searchParams } = new URL(request.url);
   const startIndexParam = searchParams.get('startIndex');
   const startIndex =

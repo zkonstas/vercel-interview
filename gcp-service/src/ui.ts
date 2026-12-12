@@ -16,7 +16,7 @@ export const CURRENT_STATE_SAMPLES: CurrentStateSample[] = [
     vendorName: 'Acme Freight Logistics',
     poNumber: 'PO-5001',
     amountLabel: '$1,200.00',
-    scenarioLabel: 'Matches existing PO',
+    scenarioLabel: 'Matches PO',
   },
   {
     id: 'inv-103',
@@ -25,7 +25,7 @@ export const CURRENT_STATE_SAMPLES: CurrentStateSample[] = [
     vendorName: 'Pacific Container Corp',
     poNumber: 'PO-5003',
     amountLabel: '$6,400.00',
-    scenarioLabel: 'Over $5,000 limit',
+    scenarioLabel: 'Over $5k limit',
   },
   {
     id: 'inv-102',
@@ -34,7 +34,7 @@ export const CURRENT_STATE_SAMPLES: CurrentStateSample[] = [
     vendorName: 'Summit Cold Chain',
     poNumber: 'PO-5002',
     amountLabel: '$3,850.00',
-    scenarioLabel: 'Does not match PO',
+    scenarioLabel: 'Amount mismatch',
   },
   {
     id: 'inv-109',
@@ -125,15 +125,18 @@ export function renderHomePage(): string {
       -webkit-font-smoothing: antialiased;
     }
 
-    .page {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 48px 24px 128px;
-      transition: padding-bottom 160ms ease;
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
     }
 
-    body.obs-open .page {
-      padding-bottom: 490px;
+    .page {
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 48px 24px 48px;
+      flex: 1;
     }
 
     header {
@@ -533,20 +536,15 @@ export function renderHomePage(): string {
       color: var(--amber);
     }
 
-    /* Bottom Observability Drawer */
+    /* Bottom Observability Drawer (In-Flow, Non-Overlapping) */
     .obs-drawer {
-      position: fixed;
-      left: 50%;
-      bottom: 0;
-      transform: translateX(-50%);
       width: min(912px, calc(100% - 32px));
-      z-index: 40;
+      margin: auto auto 0;
       background: var(--bg);
       border: 1px solid #171717;
       border-bottom: 0;
       border-radius: var(--radius-surface) var(--radius-surface) 0 0;
       overflow: hidden;
-      box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.08);
     }
 
     .obs-toggle {
@@ -605,13 +603,25 @@ export function renderHomePage(): string {
       color: #ededed;
     }
 
-    .obs-live-pill {
+    .obs-invoice-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
       font-size: 13px;
       line-height: 18px;
-      color: #a4a4a4;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    }
+
+    .obs-invoice-label {
+      color: var(--text-secondary);
+    }
+
+    .obs-invoice-value {
+      font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 500;
+      color: var(--text-primary);
     }
 
     .obs-toggle-action {
@@ -1004,7 +1014,6 @@ export function renderHomePage(): string {
             <path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <span class="obs-title">Observability</span>
-          <span id="obs-live-pill" class="obs-live-pill">Current baseline metrics &amp; live system activity</span>
         </span>
         <span id="obs-toggle-action" class="obs-toggle-action">Open</span>
       </span>
@@ -1012,6 +1021,11 @@ export function renderHomePage(): string {
 
     <div id="obs-body" class="obs-body" hidden>
       <div class="obs-body-inner">
+        <div class="obs-invoice-row">
+          <span class="obs-invoice-label">Invoice:</span>
+          <span id="obs-invoice-id" class="obs-invoice-value">None</span>
+        </div>
+
         <div class="obs-kpis">
           <div class="obs-kpi">
             <div class="obs-kpi-label">Reconciliation Cost</div>
@@ -1114,8 +1128,14 @@ export function renderHomePage(): string {
       var obsToggle = document.getElementById('obs-toggle');
       var obsBody = document.getElementById('obs-body');
       var obsToggleAction = document.getElementById('obs-toggle-action');
-      var obsLivePill = document.getElementById('obs-live-pill');
+      var obsInvoiceId = document.getElementById('obs-invoice-id');
       var obsPipelineHint = document.getElementById('obs-pipeline-hint');
+      var sampleInvoiceIds = {
+        'inv-101': 'INV-101',
+        'inv-103': 'INV-103',
+        'inv-102': 'INV-102',
+        'inv-109': 'INV-109',
+      };
       var stageNodes = {
         gcs: document.querySelector('[data-stage="gcs"]'),
         cloud_run: document.querySelector('[data-stage="cloud_run"]'),
@@ -1138,10 +1158,17 @@ export function renderHomePage(): string {
       obsToggle.addEventListener('click', function () {
         var open = !obsDrawer.classList.contains('is-open');
         obsDrawer.classList.toggle('is-open', open);
-        document.body.classList.toggle('obs-open', open);
         obsBody.hidden = !open;
         obsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         obsToggleAction.textContent = open ? 'Close' : 'Open';
+        if (open) {
+          requestAnimationFrame(function () {
+            window.scrollTo({
+              top: document.documentElement.scrollHeight,
+              behavior: 'smooth',
+            });
+          });
+        }
       });
 
       function stageIconHtml(status) {
@@ -1186,23 +1213,16 @@ export function renderHomePage(): string {
 
         if (activeStage) {
           var label = stageLabels[activeStage.id] || activeStage.id;
-          obsLivePill.textContent = 'Running: ' + label + ' (' + activeStage.detail + ')';
           obsPipelineHint.textContent = label + ' is active';
         } else if (hasWarningOrError) {
           var cloudRunWarn = stages.some(function (s) { return s.id === 'cloud_run' && s.status === 'warning'; });
           var agentFailed = stages.some(function (s) { return s.id === 'agent_platform' && s.status === 'exception'; });
-          obsLivePill.textContent = cloudRunWarn
-            ? 'Cloud Run parse error after 3 retries (held for manual review)'
-            : (agentFailed
-                ? 'Agent Platform error (no failover — held for manual review)'
-                : 'Completed with manual hold');
           obsPipelineHint.textContent = cloudRunWarn
             ? 'Cloud Run failed JSON parsing after 3 retries'
             : (agentFailed
                 ? 'Agent Platform failed with no failover'
                 : 'Held for manual review');
         } else if (allDone && stages.length > 0) {
-          obsLivePill.textContent = 'Completed (auto-approved)';
           obsPipelineHint.textContent = 'All systems completed';
         }
       }
@@ -1438,6 +1458,7 @@ export function renderHomePage(): string {
         resultSection.classList.add('is-loading');
         runStatus.classList.remove('is-error');
         runStatus.textContent = 'Uploading invoice...';
+        obsInvoiceId.textContent = sampleInvoiceIds[selectedId] || 'None';
         resetStagesToUploading();
 
         try {

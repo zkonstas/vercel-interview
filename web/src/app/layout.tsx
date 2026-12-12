@@ -1,21 +1,21 @@
 import type { Metadata } from 'next';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 
-const inter = Inter({
+const geistSans = Geist({
   subsets: ['latin'],
-  variable: '--font-inter',
+  variable: '--font-geist-sans',
 });
 
-const mono = JetBrains_Mono({
+const geistMono = Geist_Mono({
   subsets: ['latin'],
-  variable: '--font-mono',
+  variable: '--font-geist-mono',
 });
 
 export const metadata: Metadata = {
-  title: 'Northstar Freight — Durable Invoice Triage (Vercel + GCP)',
+  title: 'Northstar Freight | Invoice Reconciliation',
   description:
-    'Vercel Workflows, AI SDK, AI Gateway, and Fluid Compute augmenting Google Cloud Storage, Cloud Run, BigQuery, and Vertex AI.',
+    'Durable invoice reconciliation and human-in-the-loop approval triage on Vercel and Google Cloud.',
 };
 
 export default function RootLayout({
@@ -24,8 +24,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${mono.variable}`}>
-      <body className="font-sans antialiased min-h-screen">{children}</body>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body className="font-sans antialiased min-h-screen bg-white text-[#171717]">
+        {children}
+      </body>
     </html>
   );
 }

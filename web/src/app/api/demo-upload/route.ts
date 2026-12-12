@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CANNED_INVOICES } from '@/lib/canned-invoices';
 import { uploadPdfToGcpBucket } from '@/lib/gcp-client';
+import { isLocalPreview, startLocalPreviewRun } from '@/lib/local-preview';
 
 /**
  * Accepts either:
@@ -29,6 +30,18 @@ export async function POST(request: Request) {
         return Response.json({ error: 'Unknown sampleId' }, { status: 400 });
       }
       simulatePrimaryFailure = Boolean(body.simulatePrimaryFailure);
+      if (isLocalPreview()) {
+        const preview = startLocalPreviewRun({
+          sampleId: sample.id,
+          filename: sample.filename,
+          simulatePrimaryFailure,
+        });
+        return Response.json({
+          ok: true,
+          ...preview,
+          simulatePrimaryFailure,
+        });
+      }
       const pdfPath = path.join(process.cwd(), 'public', 'samples', sample.filename);
       buffer = await fs.readFile(pdfPath);
       filename = simulatePrimaryFailure ? `failover-${sample.filename}` : sample.filename;

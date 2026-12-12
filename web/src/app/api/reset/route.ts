@@ -1,6 +1,10 @@
 import { resetDemoOnGcp } from '@/lib/gcp-client';
+import { isLocalPreview, resetLocalPreview } from '@/lib/local-preview';
 
 export async function POST() {
+  if (isLocalPreview()) {
+    return Response.json({ ok: true, data: resetLocalPreview() });
+  }
   try {
     const data = await resetDemoOnGcp();
     return Response.json({ ok: true, data });

@@ -1,4 +1,5 @@
 import { getHookByToken } from 'workflow/api';
+import { isLocalPreview, resolveLocalPreviewRunId } from '@/lib/local-preview';
 
 /**
  * Resolves a freshly uploaded GCS objectName -> Vercel Workflow runId using the
@@ -11,6 +12,11 @@ export async function GET(request: Request) {
 
   if (!objectName) {
     return Response.json({ error: 'objectName is required' }, { status: 400 });
+  }
+
+  if (isLocalPreview()) {
+    const runId = resolveLocalPreviewRunId(objectName);
+    return Response.json({ found: Boolean(runId), runId });
   }
 
   try {

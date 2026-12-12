@@ -1,4 +1,5 @@
 import { resumeHook } from 'workflow/api';
+import { isLocalPreview, resumeLocalPreviewApproval } from '@/lib/local-preview';
 
 /**
  * Resumes a durably paused Vercel Workflow via its hook token when a Finance Ops
@@ -18,6 +19,18 @@ export async function POST(request: Request) {
         { error: 'hookToken and boolean approved are required' },
         { status: 400 }
       );
+    }
+
+    if (isLocalPreview()) {
+      const previewRes = resumeLocalPreviewApproval({
+        hookToken: body.hookToken,
+        approved: body.approved,
+        reviewer: (body.reviewer || 'Finance Ops').trim(),
+      });
+      if (!previewRes.ok) {
+        return Response.json({ error: previewRes.error || 'Not found' }, { status: 404 });
+      }
+      return Response.json({ ok: true, runId: previewRes.runId });
     }
 
     const result = await resumeHook(body.hookToken, {
