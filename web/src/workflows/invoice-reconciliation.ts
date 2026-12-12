@@ -40,7 +40,7 @@ interface ExtractionStepResult {
   gatewayGenerationId: string | null;
 }
 
-const PRIMARY_MODEL = 'google/gemini-2.5-flash';
+const PRIMARY_MODEL = 'google/gemini-3.5-flash';
 const FALLBACK_MODEL = 'openai/gpt-5-mini';
 
 /**
@@ -103,7 +103,7 @@ async function extractAndLookupPoStep(
   const startMs = Date.now();
 
   // When simulatePrimaryFailure is toggled ON for the live demo, we restrict the
-  // eligible provider pool to ['openai'] so primary `google/gemini-2.5-flash`
+  // eligible provider pool to ['openai'] so primary `google/gemini-3.5-flash`
   // cannot route via Google/Vertex and AI Gateway automatically fails over to
   // `openai/gpt-5-mini` without changing any application code.
   const gatewayOptions: {
@@ -208,8 +208,8 @@ async function extractAndLookupPoStep(
   } else if (typeof gatewayMeta.cost === 'string' && !Number.isNaN(Number(gatewayMeta.cost))) {
     estimatedCostUsd = Number(gatewayMeta.cost);
   } else {
-    const inRate = fallbackUsed ? 0.25 : 0.3;
-    const outRate = fallbackUsed ? 2.0 : 2.5;
+    const inRate = fallbackUsed ? 0.25 : 1.5;
+    const outRate = fallbackUsed ? 2.0 : 9.0;
     estimatedCostUsd = (inputTokens / 1_000_000) * inRate + (outputTokens / 1_000_000) * outRate;
   }
 

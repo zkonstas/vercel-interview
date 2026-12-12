@@ -141,7 +141,7 @@ function buildStagesFromStream(
       ? 'active'
       : 'pending';
   const aiDetail = aiCompleted
-    ? `${aiCompleted.model || 'gemini-2.5-flash'}`
+    ? `${aiCompleted.model || 'gemini-3.5-flash'}`
     : poTool
       ? `Tool: lookupPurchaseOrder(${poTool.poNumber})`
       : aiStarted?.detail || 'Starting AI SDK extraction…';
@@ -408,7 +408,7 @@ export function WorkflowStageTracker({
         step: '04',
         title: 'AI SDK + AI Gateway',
         platform: 'Vercel',
-        detail: selectedPending.model_used || 'google/gemini-2.5-flash',
+        detail: selectedPending.model_used || 'google/gemini-3.5-flash',
         subdetail: selectedPending.fallback_used
           ? `Failover · $${Number(selectedPending.cost_usd || 0).toFixed(5)}`
           : `PO tool called · $${Number(selectedPending.cost_usd || 0).toFixed(5)}`,

@@ -16,7 +16,7 @@ Reference architecture and live demo showing a phased modernization from a **100
 - **Added on Vercel (`web/`):**
   - **Vercel Workflows (`"use workflow"`, `"use step"`, `createHook()` / `resumeHook()`, Durable Streams `getWritable()` / `getReadable()`):** Durable orchestration with automatic retries, idempotent start hooks (`gcs:<objectName>`), zero-compute human approval pauses that survive page reloads and deployments, and real-time stage streaming.
   - **Vercel AI SDK (`generateText`, `Output.object(InvoiceSchema)`, `tool()`):** Single provider-agnostic Zod schema and `lookupPurchaseOrder` tool calling across the GCP boundary.
-  - **Vercel AI Gateway:** Unified endpoint routing to `google/gemini-2.5-flash` (Vertex primary) with automatic cross-provider failover to `openai/gpt-5-mini` and per-run cost/latency attribution.
+  - **Vercel AI Gateway (with Vertex BYOK):** Unified endpoint routing to `google/gemini-3.5-flash` via Google Vertex AI BYOK (preserving existing GCP committed spend at 0% Vercel markup) with automatic cross-provider failover to `openai/gpt-5-mini` and per-run cost/latency attribution.
   - **Next.js 16 on Fluid Compute:** 2-column Ops Triage UI (**Controls | Observability**) with a full-width 6-stage live tracker, one-click sample PDFs, simulated Gemini outage toggle, durable approval queue, and one-click **Reset Demo**.
 
 ---
