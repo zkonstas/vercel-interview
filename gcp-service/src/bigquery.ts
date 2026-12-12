@@ -566,21 +566,23 @@ export async function getDirectResultByGcsUri(
       poNumber: excRow!.po_number,
       vendorName: excRow!.vendor_name,
       totalAmount: excRow!.invoice_amount !== null ? Number(excRow!.invoice_amount) : null,
-      currency: po?.currency ?? 'USD',
+      currency: normalizedStatus === 'provider_outage' ? null : (po?.currency ?? 'USD'),
     },
-    purchaseOrder: po
-      ? {
-          poNumber: po.po_number,
-          vendorName: po.vendor_name,
-          expectedAmount: Number(po.expected_amount),
-          currency: po.currency,
-        }
-      : null,
+    purchaseOrder:
+      normalizedStatus === 'failed' || normalizedStatus === 'provider_outage'
+        ? null
+        : po
+          ? {
+              poNumber: po.po_number,
+              vendorName: po.vendor_name,
+              expectedAmount: Number(po.expected_amount),
+              currency: po.currency,
+            }
+          : null,
     parseIssues:
       normalizedStatus === 'failed'
         ? {
-            poRef: 'Unreadable',
-            amount: 'Invalid ("$1,950 approx")',
+            amount: 'Invalid ("USD 1,950.00 (Net 30)")',
           }
         : undefined,
   };
