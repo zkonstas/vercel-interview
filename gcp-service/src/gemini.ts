@@ -77,11 +77,12 @@ export async function extractInvoiceWithGemini(
   pdfBuffer: Buffer,
   options?: {
     simulateParseError?: boolean;
+    simulateOutage?: boolean;
     onAttempt?: (attempt: number, maxAttempts: number) => void;
   }
 ): Promise<ExtractionResult> {
   const modelVersion = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-  const ai = options?.simulateParseError ? null : getGenAIClient();
+  const ai = options?.simulateParseError || options?.simulateOutage ? null : getGenAIClient();
   const pdfBase64 = pdfBuffer.toString('base64');
 
   const maxAttempts = 3;
@@ -95,13 +96,26 @@ export async function extractInvoiceWithGemini(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (attempt > 1) {
       retryCount++;
-      await sleep(options?.simulateParseError ? 450 : 500 * Math.pow(2, attempt - 2));
+      await sleep(
+        options?.simulateParseError || options?.simulateOutage
+          ? 450
+          : 500 * Math.pow(2, attempt - 2)
+      );
     }
 
     options?.onAttempt?.(attempt, maxAttempts);
 
     const attemptStart = Date.now();
     try {
+      if (options?.simulateOutage) {
+        await sleep(550);
+        totalModelLatencyMs += Date.now() - attemptStart;
+        lastErrorType = 'model_error';
+        lastRawError =
+          'Agent Platform (Gemini) unavailable after 3 retry attempts (HTTP 503). No fallback provider configured.';
+        continue;
+      }
+
       let rawText: string;
       if (options?.simulateParseError) {
         await sleep(550);
@@ -111,8 +125,8 @@ export async function extractInvoiceWithGemini(
         rawText = JSON.stringify({
           invoiceNumber: 'INV-109',
           vendorName: 'Harborline Drayage',
-          poNumber: '',
-          totalAmount: '$1,950 approx',
+          poNumber: 'PO-5008',
+          totalAmount: 'USD 1,950.00 (Net 30)',
         });
       } else {
         const response = await ai!.models.generateContent({
@@ -169,7 +183,7 @@ export async function extractInvoiceWithGemini(
       if (!invoiceNumber || !vendorName || !poNumber || !Number.isFinite(totalAmount)) {
         lastErrorType = 'json_parse_error';
         lastRawError = options?.simulateParseError
-          ? 'Malformed response after 3 retry attempts (unreadable PO reference and invalid amount format)'
+          ? 'Invalid amount type after 3 retry attempts (expected number, received "USD 1,950.00 (Net 30)")'
           : `Missing or invalid required fields in JSON: ${JSON.stringify(parsed).slice(0, 300)}`;
         continue;
       }

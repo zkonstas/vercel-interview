@@ -41,8 +41,8 @@ export const CURRENT_STATE_SAMPLES: CurrentStateSample[] = [
     filename: 'INV-109-malformed.pdf',
     invoiceNumber: 'INV-109',
     vendorName: 'Harborline Drayage',
-    poNumber: 'Unreadable',
-    amountLabel: '~$1,950',
+    poNumber: 'PO-5008',
+    amountLabel: '$1,950.00',
     scenarioLabel: 'Malformed invoice',
   },
 ];
@@ -72,8 +72,9 @@ export function renderHomePage(): string {
           <span class="option-amount">${esc(sample.amountLabel)}</span>
         </div>
         <div class="option-vendor">${esc(sample.vendorName)}</div>
+        <div class="option-scenario">${esc(sample.scenarioLabel)}</div>
         <div class="option-bottom">
-          <span class="option-scenario">${esc(sample.scenarioLabel)}</span>
+          <span class="mono option-po">${esc(sample.poNumber)}</span>
           <a
             class="download-link"
             href="/samples/${encodeURIComponent(sample.filename)}"
@@ -89,7 +90,7 @@ export function renderHomePage(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Northstar Freight | Invoice Reconciliation</title>
+  <title>Northstar Freight · Current State</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -141,6 +142,11 @@ export function renderHomePage(): string {
 
     header {
       margin-bottom: 32px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
     }
 
     h1 {
@@ -150,6 +156,45 @@ export function renderHomePage(): string {
       font-weight: 500;
       letter-spacing: -0.03em;
       color: var(--text-primary);
+    }
+
+    .title-sep {
+      color: #a3a3a3;
+      font-weight: 400;
+    }
+
+    .title-state {
+      color: var(--text-muted);
+    }
+
+    .btn-secondary {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: var(--radius-control);
+      cursor: pointer;
+      transition: border-color 120ms ease, color 120ms ease;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      border-color: #bdbdbd;
+      color: var(--text-primary);
+    }
+
+    .btn-secondary:focus-visible {
+      outline: 2px solid var(--text-primary);
+      outline-offset: 2px;
+    }
+
+    .btn-secondary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .lede {
@@ -274,7 +319,13 @@ export function renderHomePage(): string {
     .option-scenario {
       font-size: 13px;
       line-height: 18px;
-      color: var(--text-secondary);
+      color: var(--text-muted);
+    }
+
+    .option-po {
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--text-muted);
     }
 
     .download-link {
@@ -366,6 +417,54 @@ export function renderHomePage(): string {
       color: var(--text-secondary);
     }
 
+    .outage-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      background: var(--bg);
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 120ms ease, color 120ms ease;
+    }
+
+    .outage-toggle:hover {
+      border-color: #bdbdbd;
+      color: var(--text-primary);
+    }
+
+    .outage-toggle input[type="checkbox"] {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .outage-toggle input[type="checkbox"]:disabled {
+      cursor: wait;
+    }
+
+    .outage-pill {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--red-bg);
+      color: var(--red);
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+    }
+
+    .outage-pill[hidden] {
+      display: none;
+    }
+
     .run-status.is-error {
       color: var(--red);
     }
@@ -381,16 +480,19 @@ export function renderHomePage(): string {
       opacity: 0.45;
     }
 
-    .result-section[hidden] {
-      display: none;
-    }
-
     .verdict {
       display: flex;
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+      min-height: 24px;
       margin-bottom: 24px;
+    }
+
+    .verdict-placeholder {
+      font-size: 15px;
+      line-height: 22px;
+      color: var(--text-muted);
     }
 
     .verdict-badge {
@@ -503,11 +605,19 @@ export function renderHomePage(): string {
       color: var(--text-muted);
     }
 
+    .placeholder-dash {
+      color: #a3a3a3;
+    }
+
+    .outcome-slot {
+      margin-top: 20px;
+      min-height: 38px;
+    }
+
     .outcome-message {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      margin-top: 20px;
       padding: 8px 14px;
       border: 1px solid var(--border);
       border-radius: var(--radius-control);
@@ -516,6 +626,11 @@ export function renderHomePage(): string {
       line-height: 20px;
       font-weight: 500;
       color: var(--text-primary);
+    }
+
+    .outcome-message.is-idle {
+      font-weight: 400;
+      color: var(--text-muted);
     }
 
     .outcome-message.is-matched {
@@ -961,8 +1076,11 @@ export function renderHomePage(): string {
 <body>
   <main class="page">
     <header>
-      <h1>Northstar Freight</h1>
-      <p class="lede">Select a vendor invoice to reconcile against purchase orders.</p>
+      <div>
+        <h1>Northstar Freight <span class="title-sep">·</span> <span class="title-state">Current State</span></h1>
+        <p class="lede">Select a vendor invoice to reconcile against purchase orders.</p>
+      </div>
+      <button id="reset-btn" type="button" class="btn-secondary">Reset demo</button>
     </header>
 
     <section aria-labelledby="selector-heading">
@@ -976,12 +1094,19 @@ export function renderHomePage(): string {
           <span id="btn-spinner" class="spinner" aria-hidden="true" hidden></span>
           <span id="btn-label">Reconcile</span>
         </button>
+        <label class="outage-toggle">
+          <input id="simulate-outage" type="checkbox" />
+          <span>Simulate Gemini outage</span>
+          <span id="outage-pill" class="outage-pill" hidden>No failover</span>
+        </label>
         <span id="run-status" class="run-status" role="status" aria-live="polite"></span>
       </div>
     </section>
 
-    <section id="result-section" class="result-section" aria-live="polite" hidden>
-      <div id="verdict" class="verdict"></div>
+    <section id="result-section" class="result-section" aria-live="polite">
+      <div id="verdict" class="verdict">
+        <span class="verdict-placeholder">Select a vendor invoice above and press Reconcile to view extracted fields against the purchase order.</span>
+      </div>
 
       <div class="table-wrap">
         <table>
@@ -992,11 +1117,19 @@ export function renderHomePage(): string {
               <th scope="col">Purchase order</th>
             </tr>
           </thead>
-          <tbody id="comparison-body"></tbody>
+          <tbody id="comparison-body">
+            <tr><th scope="row">Document ID</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>
+            <tr><th scope="row">PO reference</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>
+            <tr><th scope="row">Vendor</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>
+            <tr><th scope="row">Amount</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>
+            <tr><th scope="row">Currency</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>
+          </tbody>
         </table>
       </div>
 
-      <div id="outcome-message" class="outcome-message"></div>
+      <div class="outcome-slot">
+        <div id="outcome-message" class="outcome-message is-idle">Awaiting reconciliation.</div>
+      </div>
     </section>
   </main>
 
@@ -1116,7 +1249,10 @@ export function renderHomePage(): string {
   <script>
     (function () {
       var options = Array.prototype.slice.call(document.querySelectorAll('.option'));
+      var resetBtn = document.getElementById('reset-btn');
       var reconcileBtn = document.getElementById('reconcile-btn');
+      var simulateOutageEl = document.getElementById('simulate-outage');
+      var outagePillEl = document.getElementById('outage-pill');
       var btnSpinner = document.getElementById('btn-spinner');
       var btnLabel = document.getElementById('btn-label');
       var runStatus = document.getElementById('run-status');
@@ -1237,16 +1373,79 @@ export function renderHomePage(): string {
         ]);
       }
 
-      renderStages([
-        { id: 'gcs', status: 'idle', detail: 'Idle' },
-        { id: 'eventarc', status: 'idle', detail: 'Eventarc' },
-        { id: 'cloud_run', status: 'idle', detail: 'Idle' },
-        { id: 'agent_platform', status: 'idle', detail: 'Gemini Flash' },
-        { id: 'bigquery', status: 'idle', detail: 'Idle' },
-      ]);
+      function resetStagesToIdle() {
+        obsInvoiceId.textContent = 'None';
+        obsPipelineHint.textContent = 'Select an invoice and press Reconcile to trace execution';
+        renderStages([
+          { id: 'gcs', status: 'idle', detail: 'Idle' },
+          { id: 'eventarc', status: 'idle', detail: 'Eventarc' },
+          { id: 'cloud_run', status: 'idle', detail: 'Idle' },
+          { id: 'agent_platform', status: 'idle', detail: 'Gemini Flash' },
+          { id: 'bigquery', status: 'idle', detail: 'Idle' },
+        ]);
+      }
+
+      function resetComparisonToIdle() {
+        verdictEl.innerHTML =
+          '<span class="verdict-placeholder">Select a vendor invoice above and press Reconcile to view extracted fields against the purchase order.</span>';
+        comparisonBody.innerHTML =
+          '<tr><th scope="row">Document ID</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>' +
+          '<tr><th scope="row">PO reference</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>' +
+          '<tr><th scope="row">Vendor</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>' +
+          '<tr><th scope="row">Amount</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>' +
+          '<tr><th scope="row">Currency</th><td><span class="placeholder-dash">-</span></td><td><span class="placeholder-dash">-</span></td></tr>';
+        outcomeMessage.className = 'outcome-message is-idle';
+        outcomeMessage.textContent = 'Awaiting reconciliation.';
+      }
+
+      resetStagesToIdle();
 
       var selectedId = 'inv-101';
       var isRunning = false;
+      var isResetting = false;
+
+      if (resetBtn) {
+        resetBtn.addEventListener('click', async function () {
+          if (isRunning || isResetting) return;
+          isResetting = true;
+          resetBtn.disabled = true;
+          resetBtn.textContent = 'Resetting...';
+          reconcileBtn.disabled = true;
+          runStatus.classList.remove('is-error');
+          runStatus.textContent = '';
+          try {
+            var res = await fetch('/reset-demo', {
+              method: 'POST',
+              headers: { 'Accept': 'application/json' },
+            });
+            if (!res.ok) {
+              var errBody = await res.json().catch(function () { return {}; });
+              throw new Error(errBody.error || 'Reset failed.');
+            }
+            if (simulateOutageEl) {
+              simulateOutageEl.checked = false;
+              if (outagePillEl) outagePillEl.hidden = true;
+            }
+            selectOption('inv-101', false);
+            resetComparisonToIdle();
+            resetStagesToIdle();
+          } catch (err) {
+            runStatus.classList.add('is-error');
+            runStatus.textContent = err && err.message ? err.message : 'Reset failed.';
+          } finally {
+            isResetting = false;
+            resetBtn.disabled = false;
+            resetBtn.textContent = 'Reset demo';
+            reconcileBtn.disabled = false;
+          }
+        });
+      }
+
+      if (simulateOutageEl && outagePillEl) {
+        simulateOutageEl.addEventListener('change', function () {
+          outagePillEl.hidden = !simulateOutageEl.checked;
+        });
+      }
 
       function selectOption(id, focusEl) {
         selectedId = id;
@@ -1308,6 +1507,7 @@ export function renderHomePage(): string {
 
       function reasonPrefix(status, matched) {
         if (matched) return 'Matched';
+        if (status === 'provider_outage') return 'Provider outage';
         if (status === 'over_threshold') return 'Over threshold';
         if (status === 'po_mismatch') return 'Amount mismatch';
         if (status === 'po_not_found') return 'PO not found';
@@ -1319,10 +1519,12 @@ export function renderHomePage(): string {
         var po = result.purchaseOrder;
         var parseIssues = result.parseIssues || {};
         var isMatched = Boolean(result.matched);
+        var isOutage = result.status === 'provider_outage';
         var isFailed = result.status === 'failed';
+        var isExtractionError = isOutage || isFailed;
         var isThreshold = result.status === 'over_threshold';
         var isAmountMismatch = result.status === 'po_mismatch';
-        var isMissingPo = !isFailed && (result.status === 'po_not_found' || !po);
+        var isMissingPo = !isExtractionError && (result.status === 'po_not_found' || !po);
 
         var badgeClass = isMatched ? 'is-matched' : 'is-mismatch';
         var statusText = isMatched ? 'Reconciled' : 'Not reconciled';
@@ -1334,13 +1536,16 @@ export function renderHomePage(): string {
           '<span class="verdict-reason">' + escapeHtml(reasonDetail) + '</span>';
 
         var notLookedUpHtml = '<span class="muted-val">Not looked up</span>';
+        var unavailableHtml = '<span class="diff-cell is-mismatch">Unavailable (503)</span>';
 
         var amountLeftHtml = '<span class="num">' + escapeHtml(formatMoney(inv.totalAmount)) + '</span>';
-        var amountRightHtml = isFailed
+        var amountRightHtml = isExtractionError
           ? notLookedUpHtml
           : (po ? '<span class="num">' + escapeHtml(formatMoney(po.expectedAmount)) + '</span>' : '<span class="muted-val">Not found</span>');
 
-        if (isFailed) {
+        if (isOutage) {
+          amountLeftHtml = unavailableHtml;
+        } else if (isFailed) {
           amountLeftHtml =
             '<span class="diff-cell is-mismatch">' +
             escapeHtml(parseIssues.amount || 'Unparseable amount') +
@@ -1361,10 +1566,12 @@ export function renderHomePage(): string {
             '<span class="diff-note">' + escapeHtml(limitLabel) + '</span></span>';
         }
 
-        var poRefLeftHtml = isFailed
-          ? '<span class="diff-cell is-mismatch">' + escapeHtml(parseIssues.poRef || 'Unreadable') + '</span>'
-          : '<span class="mono">' + escapeHtml(inv.poNumber || 'Not found') + '</span>';
-        var poRefRightHtml = isFailed
+        var poRefLeftHtml = isOutage
+          ? unavailableHtml
+          : (isFailed && parseIssues.poRef
+              ? '<span class="diff-cell is-mismatch">' + escapeHtml(parseIssues.poRef) + '</span>'
+              : '<span class="mono">' + escapeHtml(inv.poNumber || 'Not found') + '</span>');
+        var poRefRightHtml = isExtractionError
           ? notLookedUpHtml
           : (po ? '<span class="mono">' + escapeHtml(po.poNumber) + '</span>' : '<span class="diff-cell is-mismatch">No matching PO record</span>');
         if (isMissingPo) {
@@ -1375,10 +1582,12 @@ export function renderHomePage(): string {
           po && inv.vendorName && po.vendorName &&
           inv.vendorName.trim().toLowerCase() !== po.vendorName.trim().toLowerCase()
         );
-        var vendorLeftHtml = vendorMismatch
-          ? '<span class="diff-cell is-mismatch">' + escapeHtml(inv.vendorName) + '</span>'
-          : escapeHtml(inv.vendorName || 'Not found');
-        var vendorRightHtml = isFailed
+        var vendorLeftHtml = isOutage
+          ? unavailableHtml
+          : (vendorMismatch
+              ? '<span class="diff-cell is-mismatch">' + escapeHtml(inv.vendorName) + '</span>'
+              : escapeHtml(inv.vendorName || 'Not found'));
+        var vendorRightHtml = isExtractionError
           ? notLookedUpHtml
           : (po
               ? (vendorMismatch ? '<span class="diff-cell is-mismatch">' + escapeHtml(po.vendorName) + '</span>' : escapeHtml(po.vendorName))
@@ -1388,7 +1597,7 @@ export function renderHomePage(): string {
           {
             field: 'Document ID',
             left: '<span class="mono">' + escapeHtml(inv.invoiceNumber || 'Not found') + '</span>',
-            right: isFailed
+            right: isExtractionError
               ? notLookedUpHtml
               : (po ? '<span class="mono">' + escapeHtml(po.poNumber) + '</span>' : '<span class="muted-val">Not found</span>'),
           },
@@ -1409,8 +1618,10 @@ export function renderHomePage(): string {
           },
           {
             field: 'Currency',
-            left: escapeHtml(inv.currency || 'USD'),
-            right: isFailed
+            left: isOutage
+              ? '<span class="muted-val">Not extracted</span>'
+              : escapeHtml(inv.currency || 'USD'),
+            right: isExtractionError
               ? notLookedUpHtml
               : (po ? escapeHtml(po.currency || 'USD') : '<span class="muted-val">Not found</span>'),
           },
@@ -1425,8 +1636,6 @@ export function renderHomePage(): string {
         outcomeMessage.textContent = isMatched
           ? 'Invoice sent for payment.'
           : 'Invoice has been held for manual review.';
-
-        resultSection.hidden = false;
       }
 
       async function pollForResult(gcsUri) {
@@ -1450,9 +1659,11 @@ export function renderHomePage(): string {
       }
 
       reconcileBtn.addEventListener('click', async function () {
-        if (isRunning) return;
+        if (isRunning || isResetting) return;
         isRunning = true;
         reconcileBtn.disabled = true;
+        if (resetBtn) resetBtn.disabled = true;
+        if (simulateOutageEl) simulateOutageEl.disabled = true;
         btnSpinner.hidden = false;
         btnLabel.textContent = 'Reconciling...';
         resultSection.classList.add('is-loading');
@@ -1465,7 +1676,10 @@ export function renderHomePage(): string {
           var triggerRes = await fetch('/reconcile-sample', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({ sampleId: selectedId }),
+            body: JSON.stringify({
+              sampleId: selectedId,
+              simulateOutage: Boolean(simulateOutageEl && simulateOutageEl.checked),
+            }),
           });
           var triggerData = await triggerRes.json();
           if (!triggerRes.ok || !triggerData.gcsUri) {
@@ -1485,6 +1699,8 @@ export function renderHomePage(): string {
         } finally {
           isRunning = false;
           reconcileBtn.disabled = false;
+          if (resetBtn) resetBtn.disabled = false;
+          if (simulateOutageEl) simulateOutageEl.disabled = false;
           btnSpinner.hidden = true;
           btnLabel.textContent = 'Reconcile';
           resultSection.classList.remove('is-loading');

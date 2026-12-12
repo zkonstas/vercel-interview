@@ -128,7 +128,7 @@ async function extractAndLookupPoStep(
         inputSchema: z.object({
           poNumber: z
             .string()
-            .describe('Purchase Order number extracted from the invoice, e.g. PO-5004'),
+            .describe('Purchase Order number extracted from the invoice, e.g. PO-5001'),
         }),
         execute: async ({ poNumber }) => {
           console.log(`[workflow-step] AI SDK tool lookupPurchaseOrder(${poNumber}) -> Cloud Run`);
@@ -138,7 +138,11 @@ async function extractAndLookupPoStep(
             poNumber,
             detail: `AI SDK tool lookupPurchaseOrder(${poNumber}) → Cloud Run`,
           });
-          const po = await lookupPurchaseOrderFromGcp(poNumber);
+          const normalizedPo = poNumber.trim();
+          const po =
+            !normalizedPo || isUnreadablePo(normalizedPo)
+              ? null
+              : await lookupPurchaseOrderFromGcp(normalizedPo);
           lookedUpPo = po;
           return po
             ? { found: true, po }
@@ -173,7 +177,7 @@ async function extractAndLookupPoStep(
 
   // Deterministic safeguard: if the model skipped the tool call, call Cloud Run directly
   // so reconciliation always verifies against BigQuery truth.
-  if (lookedUpPo === null && invoice.poNumber) {
+  if (lookedUpPo === null && invoice.poNumber && !isUnreadablePo(invoice.poNumber)) {
     await emitStageEvent({
       type: 'po_tool_called',
       runId,
@@ -415,6 +419,19 @@ async function commitToBigQueryStep(params: {
   });
 }
 
+function isUnreadablePo(poNumber: string | null | undefined): boolean {
+  const val = (poNumber ?? '').trim().toLowerCase();
+  if (!val) return true;
+  return (
+    val.includes('unreadable') ||
+    val.includes('illegible') ||
+    val.includes('missing') ||
+    val.includes('unknown') ||
+    val === 'n/a' ||
+    val === 'none'
+  );
+}
+
 function fmtMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -428,6 +445,13 @@ function evaluateReconciliationRules(
   thresholdUsd: number
 ): { approved: boolean; reason: string; details: string } {
   if (!po) {
+    if (isUnreadablePo(invoice.poNumber)) {
+      return {
+        approved: false,
+        reason: 'malformed_invoice',
+        details: `PO reference unreadable on invoice (estimated total ${fmtMoney(invoice.totalAmount)} requires manual verification)`,
+      };
+    }
     return {
       approved: false,
       reason: 'po_not_found',

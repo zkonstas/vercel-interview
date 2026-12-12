@@ -19,6 +19,7 @@ const PREVIEW_POS: PurchaseOrder[] = [
   { po_number: 'PO-5004', vendor_name: 'Acme Freight Logistics', expected_amount: 1200, currency: 'USD' },
   { po_number: 'PO-5006', vendor_name: 'Summit Cold Chain', expected_amount: 3200, currency: 'USD' },
   { po_number: 'PO-5007', vendor_name: 'Pacific Container Corp', expected_amount: 6400, currency: 'USD' },
+  { po_number: 'PO-5008', vendor_name: 'Harborline Drayage', expected_amount: 1950, currency: 'USD' },
 ];
 
 interface PreviewStreamRecord {
@@ -127,19 +128,19 @@ export function startLocalPreviewRun(params: {
       details: string;
     }
   > = {
-    'inv-104': {
-      invoiceId: 'INV-104',
-      poNumber: 'PO-5004',
+    'inv-101': {
+      invoiceId: 'INV-101',
+      poNumber: 'PO-5001',
       vendorName: 'Acme Freight Logistics',
       invoiceAmount: 1200,
       poAmount: 1200,
       approved: true,
       reason: 'auto_approved',
-      details: 'Exact match against PO-5004 within auto-approval limit',
+      details: 'Exact match against PO-5001 within auto-approval limit',
     },
-    'inv-107': {
-      invoiceId: 'INV-107',
-      poNumber: 'PO-5007',
+    'inv-103': {
+      invoiceId: 'INV-103',
+      poNumber: 'PO-5003',
       vendorName: 'Pacific Container Corp',
       invoiceAmount: 6400,
       poAmount: 6400,
@@ -147,29 +148,29 @@ export function startLocalPreviewRun(params: {
       reason: 'over_threshold',
       details: 'Amount $6,400.00 exceeds $5,000.00 auto-approval limit',
     },
-    'inv-106': {
-      invoiceId: 'INV-106',
-      poNumber: 'PO-5006',
+    'inv-102': {
+      invoiceId: 'INV-102',
+      poNumber: 'PO-5002',
       vendorName: 'Summit Cold Chain',
-      invoiceAmount: 3245.5,
+      invoiceAmount: 3850,
       poAmount: 3200,
       approved: false,
       reason: 'po_mismatch',
-      details: 'Billed $3,245.50 vs PO-5006 expected $3,200.00 ($45.50 difference)',
+      details: 'Billed $3,850.00 vs PO-5002 expected $3,200.00 ($650.00 difference)',
     },
-    'inv-105': {
-      invoiceId: 'INV-105',
-      poNumber: 'PO-9999',
-      vendorName: 'Atlas Customs Brokerage',
-      invoiceAmount: 890,
-      poAmount: null,
-      approved: false,
-      reason: 'po_not_found',
-      details: 'Purchase Order PO-9999 was not found',
+    'inv-109': {
+      invoiceId: 'INV-109',
+      poNumber: 'PO-5008',
+      vendorName: 'Harborline Drayage',
+      invoiceAmount: 1950,
+      poAmount: 1950,
+      approved: true,
+      reason: 'auto_approved',
+      details: 'Exact match against PO-5008 within auto-approval limit',
     },
   };
 
-  const spec = specs[params.sampleId] ?? specs['inv-104'];
+  const spec = specs[params.sampleId] ?? specs['inv-101'];
 
   setTimeout(() => {
     pushEvent(runId, {

@@ -26,6 +26,7 @@ function reasonPrefix(reason: string | null | undefined, reconciled: boolean): s
     return 'Matched';
   }
   if (reason === 'rejected') return 'Rejected';
+  if (reason === 'malformed_invoice') return 'Malformed invoice';
   if (reason === 'over_threshold') return 'Over threshold';
   if (reason === 'po_mismatch') return 'Amount mismatch';
   if (reason === 'po_not_found') return 'PO not found';
@@ -94,7 +95,7 @@ function deriveComparison(params: {
     const invoiceAmount =
       ledgerRow?.invoice_amount ??
       aiEv?.invoiceAmount ??
-      (sampleFallback ? Number(sampleFallback.amountLabel.replace(/[$,]/g, '')) : null);
+      (sampleFallback ? Number(sampleFallback.amountLabel.replace(/[^0-9.]/g, '')) : null);
 
     const vendorName =
       ledgerRow?.vendor_name ?? aiEv?.vendorName ?? po?.vendor_name ?? sampleFallback?.vendorName ?? null;
@@ -591,7 +592,9 @@ export function TriageDashboard({
   const isMissingPo =
     comparison !== null &&
     comparison.state !== 'reconciled' &&
-    (comparison.reasonCode === 'po_not_found' || comparison.po === null);
+    (comparison.reasonCode === 'po_not_found' ||
+      comparison.reasonCode === 'malformed_invoice' ||
+      comparison.po === null);
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
@@ -600,7 +603,8 @@ export function TriageDashboard({
         <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="mb-2 text-[28px] leading-[36px] font-medium tracking-[-0.03em] text-[#171717]">
-              Northstar Freight
+              Northstar Freight <span className="font-normal text-[#a3a3a3]">·</span>{' '}
+              <span className="text-[#666666]">Future State</span>
             </h1>
             <p className="max-w-[64ch] text-[15px] leading-[24px] text-[#4d4d4d]">
               Select a vendor invoice to reconcile against purchase orders.
@@ -688,9 +692,13 @@ export function TriageDashboard({
                     {sample.vendorName}
                   </div>
 
+                  <div className="text-[13px] leading-[18px] text-[#666666]">
+                    {sample.scenarioLabel}
+                  </div>
+
                   <div className="mt-1 flex items-baseline justify-between gap-2 border-t border-[#eaeaea] pt-2.5">
-                    <span className="truncate text-[13px] leading-[18px] text-[#4d4d4d]">
-                      {sample.scenarioLabel}
+                    <span className="font-mono text-[12px] leading-[18px] text-[#666666]">
+                      {sample.poNumber}
                     </span>
                     <a
                       href={`/samples/${encodeURIComponent(sample.filename)}`}

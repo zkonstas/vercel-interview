@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Northstar Freight | Invoice Reconciliation',
+  title: 'Northstar Freight · Future State',
   description:
     'Durable invoice reconciliation and human-in-the-loop approval triage on Vercel and Google Cloud.',
 };

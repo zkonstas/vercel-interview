@@ -152,6 +152,7 @@ app.get('/samples/:filename', async (req, res) => {
  */
 app.post('/reconcile-sample', async (req, res) => {
   const sampleId = typeof req.body?.sampleId === 'string' ? req.body.sampleId.trim() : '';
+  const simulateOutage = Boolean(req.body?.simulateOutage);
   const sample = CURRENT_STATE_SAMPLES.find((item) => item.id === sampleId);
   if (!sample) {
     res.status(400).json({ error: 'Invalid sample invoice selection' });
@@ -159,12 +160,75 @@ app.post('/reconcile-sample', async (req, res) => {
   }
 
   if (process.env.LOCAL_PREVIEW === 'true') {
-    const objectName = `invoices/${Date.now()}-gcp-${sample.filename}`;
+    const objectName = `invoices/${Date.now()}-gcp-${simulateOutage ? 'outage-' : ''}${sample.filename}`;
     const gcsUri = `gs://local-preview/${objectName}`;
     const runId = crypto.randomUUID();
 
     setStageState(gcsUri, 'gcs', 'done', 'PDF stored');
     setStageState(gcsUri, 'eventarc', 'active', 'Eventarc');
+
+    if (simulateOutage) {
+      setTimeout(() => {
+        setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
+        setStageState(gcsUri, 'cloud_run', 'active', 'Reading invoice PDF...');
+      }, 400);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Calling model (1/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Attempt 1/3...');
+      }, 850);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Retrying (2/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Retry 2/3...');
+      }, 1450);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Retrying (3/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Retry 3/3...');
+      }, 2050);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'agent_platform', 'exception', '503 Outage · No failover');
+        setStageState(gcsUri, 'cloud_run', 'active', 'Logging exception...');
+        setStageState(gcsUri, 'bigquery', 'active', 'Saving exception...');
+      }, 2650);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'done', 'Failed (no failover)');
+        setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
+        cacheDirectResult({
+          runId,
+          gcsUri,
+          status: 'provider_outage',
+          matched: false,
+          reason:
+            'Agent Platform (Gemini) unavailable after 3 retry attempts (HTTP 503). No fallback provider configured.',
+          destination: 'finance_recon.invoice_exceptions',
+          thresholdUsd: 5000,
+          modelVersion: 'gemini-3.5-flash',
+          totalDurationMs: 3100,
+          invoice: {
+            invoiceNumber: sample.invoiceNumber,
+            poNumber: null,
+            vendorName: null,
+            totalAmount: null,
+            currency: null,
+          },
+          purchaseOrder: null,
+        });
+      }, 3100);
+
+      res.status(200).json({
+        ok: true,
+        sampleId: sample.id,
+        filename: sample.filename,
+        objectName,
+        gcsUri,
+        stages: liveStagesMap.get(gcsUri) ?? createInitialStages(),
+      });
+      return;
+    }
 
     if (sample.id === 'inv-109') {
       setTimeout(() => {
@@ -201,22 +265,21 @@ app.post('/reconcile-sample', async (req, res) => {
           status: 'failed',
           matched: false,
           reason:
-            'Malformed response after 3 retry attempts (unreadable PO reference and invalid amount format)',
+            'Invalid amount type after 3 retry attempts (expected number, received "USD 1,950.00 (Net 30)")',
           destination: 'finance_recon.invoice_exceptions',
           thresholdUsd: 5000,
           modelVersion: 'gemini-3.5-flash',
           totalDurationMs: 3250,
           invoice: {
             invoiceNumber: 'INV-109',
-            poNumber: null,
+            poNumber: 'PO-5008',
             vendorName: 'Harborline Drayage',
             totalAmount: null,
             currency: 'USD',
           },
           purchaseOrder: null,
           parseIssues: {
-            poRef: 'Unreadable',
-            amount: 'Invalid ("$1,950 approx")',
+            amount: 'Invalid ("USD 1,950.00 (Net 30)")',
           },
         });
       }, 3250);
@@ -345,7 +408,11 @@ app.post('/reconcile-sample', async (req, res) => {
   try {
     const filePath = path.join(SAMPLES_DIR, sample.filename);
     const pdfBuffer = await fs.readFile(filePath);
-    const uploadPrefix = sample.id === 'inv-109' ? 'gcp-parsefail-' : 'gcp-';
+    const uploadPrefix = simulateOutage
+      ? 'gcp-outage-'
+      : sample.id === 'inv-109'
+        ? 'gcp-parsefail-'
+        : 'gcp-';
     const uploaded = await uploadInvoicePdf(pdfBuffer, `${uploadPrefix}${sample.filename}`);
     setStageState(uploaded.gcsUri, 'gcs', 'done', 'PDF stored');
     setStageState(uploaded.gcsUri, 'eventarc', 'active', 'Eventarc');
@@ -391,8 +458,16 @@ app.get('/reconcile-result', async (req, res) => {
     if (fromBigQuery) {
       setStageState(gcsUri, 'gcs', 'done', 'PDF stored');
       setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
-      setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
-      setStageState(gcsUri, 'agent_platform', 'done', fromBigQuery.modelVersion || 'Gemini Flash');
+      if (fromBigQuery.status === 'provider_outage') {
+        setStageState(gcsUri, 'agent_platform', 'exception', '503 Outage · No failover');
+        setStageState(gcsUri, 'cloud_run', 'done', 'Failed (no failover)');
+      } else if (fromBigQuery.status === 'failed') {
+        setStageState(gcsUri, 'agent_platform', 'done', 'Returned untyped output');
+        setStageState(gcsUri, 'cloud_run', 'warning', 'Parse error · 3 retries');
+      } else {
+        setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+        setStageState(gcsUri, 'agent_platform', 'done', fromBigQuery.modelVersion || 'Gemini Flash');
+      }
       setStageState(
         gcsUri,
         'bigquery',
@@ -641,11 +716,30 @@ app.get('/dashboard', requireBridgeAuth, async (_req, res) => {
  */
 app.post('/reset', requireBridgeAuth, async (_req, res) => {
   try {
+    directResultCache.clear();
+    liveStagesMap.clear();
     await resetDemoTables();
     const data = await getRecentDashboardData();
     res.status(200).json({ ok: true, data });
   } catch (err) {
     console.error('[POST /reset] Error:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Current State UI reset endpoint: clears cached runs/stages and resets BigQuery baseline.
+ */
+app.post('/reset-demo', async (_req, res) => {
+  try {
+    directResultCache.clear();
+    liveStagesMap.clear();
+    if (process.env.LOCAL_PREVIEW !== 'true') {
+      await resetDemoTables();
+    }
+    res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('[POST /reset-demo] Error:', err);
     res.status(500).json({ error: (err as Error).message });
   }
 });
@@ -672,12 +766,15 @@ async function processDirectGcpInvoice(
   try {
     const signedUrl = await getSignedReadUrl(bucket, objectName);
     const pdfBuffer = await downloadPdfFromSignedUrl(signedUrl);
-    const simulateParseError = objectName.toLowerCase().includes('-parsefail-');
+    const lowerObj = objectName.toLowerCase();
+    const simulateOutage = lowerObj.includes('-outage-');
+    const simulateParseError = !simulateOutage && lowerObj.includes('-parsefail-');
     setStageState(gcsUri, 'cloud_run', 'active', 'Waiting on Gemini...');
     setStageState(gcsUri, 'agent_platform', 'active', 'Extracting PDF...');
 
     const extraction = await extractInvoiceWithGemini(pdfBuffer, {
       simulateParseError,
+      simulateOutage,
       onAttempt: (attempt, maxAttempts) => {
         if (attempt === 1) {
           setStageState(gcsUri, 'cloud_run', 'active', `Calling model (1/${maxAttempts})...`);
@@ -691,6 +788,7 @@ async function processDirectGcpInvoice(
 
     if (!extraction.success || !extraction.data) {
       const isParseError = extraction.errorType === 'json_parse_error';
+      const isOutage = simulateOutage || extraction.errorType === 'model_error' || extraction.errorType === 'rate_limit_429';
       const retryLabel =
         extraction.retryCount > 0
           ? `Parse error · ${extraction.retryCount + 1} retries`
@@ -699,21 +797,29 @@ async function processDirectGcpInvoice(
         setStageState(gcsUri, 'agent_platform', 'done', 'Returned untyped output');
         setStageState(gcsUri, 'cloud_run', 'warning', retryLabel);
       } else {
-        setStageState(gcsUri, 'agent_platform', 'exception', extraction.errorType || 'Model error');
-        setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+        setStageState(
+          gcsUri,
+          'agent_platform',
+          'exception',
+          simulateOutage ? '503 Outage · No failover' : extraction.errorType || 'Model error'
+        );
+        setStageState(gcsUri, 'cloud_run', 'done', 'Failed (no failover)');
       }
       setStageState(gcsUri, 'bigquery', 'active', 'Saving exception...');
       const completedAt = new Date().toISOString();
       const totalDurationMs = Date.now() - runStart;
-      const fallbackInvoiceId = simulateParseError
-        ? 'INV-109'
-        : objectName.split('/').pop() || runId;
+      const invMatch = objectName.match(/INV-\d+/i);
+      const fallbackInvoiceId = invMatch
+        ? invMatch[0].toUpperCase()
+        : simulateParseError
+          ? 'INV-109'
+          : objectName.split('/').pop() || runId;
 
       await Promise.all([
         insertExceptionRow({
           run_id: runId,
           invoice_id: fallbackInvoiceId,
-          po_number: null,
+          po_number: simulateParseError ? 'PO-5008' : null,
           vendor_name: simulateParseError ? 'Harborline Drayage' : null,
           invoice_amount: null,
           po_amount: null,
@@ -750,7 +856,7 @@ async function processDirectGcpInvoice(
       cacheDirectResult({
         runId,
         gcsUri,
-        status: 'failed',
+        status: isOutage ? 'provider_outage' : 'failed',
         matched: false,
         reason: extraction.rawError || 'Extraction failed after retries',
         destination: 'finance_recon.invoice_exceptions',
@@ -759,16 +865,19 @@ async function processDirectGcpInvoice(
         totalDurationMs,
         invoice: {
           invoiceNumber: fallbackInvoiceId,
-          poNumber: null,
+          poNumber: simulateParseError ? 'PO-5008' : null,
           vendorName: simulateParseError ? 'Harborline Drayage' : null,
           totalAmount: null,
-          currency: 'USD',
+          currency: isOutage ? null : 'USD',
         },
         purchaseOrder: null,
-        parseIssues: {
-          poRef: 'Unreadable',
-          amount: simulateParseError ? 'Invalid ("$1,950 approx")' : 'Unparseable amount',
-        },
+        parseIssues: isOutage
+          ? undefined
+          : {
+              amount: simulateParseError
+                ? 'Invalid ("USD 1,950.00 (Net 30)")'
+                : 'Unparseable amount',
+            },
       });
       return { runId, status: 'failed', errorType: extraction.errorType };
     }

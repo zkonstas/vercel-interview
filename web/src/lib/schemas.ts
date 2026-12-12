@@ -13,10 +13,12 @@ export const InvoiceLineItemSchema = z.object({
  * identically whether AI Gateway routes to Google Gemini or fails over to Anthropic Claude.
  */
 export const InvoiceSchema = z.object({
-  invoiceNumber: z.string().describe('Invoice identifier such as INV-104'),
+  invoiceNumber: z.string().describe('Invoice identifier such as INV-101'),
   vendorName: z.string().describe('Vendor / supplier legal name'),
-  poNumber: z.string().describe('Purchase Order reference such as PO-5004'),
-  totalAmount: z.number().describe('Final numeric USD total due after any credits/discounts'),
+  poNumber: z.string().describe('Purchase Order reference such as PO-5001'),
+  totalAmount: z
+    .number()
+    .describe('Final numeric USD total due as a pure number without currency text, words, or payment terms'),
   currency: z.string().describe('3-letter currency code, e.g. USD'),
   lineItems: z.array(InvoiceLineItemSchema),
 });

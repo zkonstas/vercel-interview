@@ -273,13 +273,26 @@ export async function resetDemoTables(): Promise<void> {
       `,
       location,
     }),
+    bigquery.query({
+      query: `
+        MERGE \`${dataset}.purchase_orders\` T
+        USING (
+          SELECT 'PO-5008' AS po_number, 'Harborline Drayage' AS vendor_name, 1950.0 AS expected_amount, 'USD' AS currency
+        ) S
+        ON T.po_number = S.po_number
+        WHEN NOT MATCHED THEN
+          INSERT (po_number, vendor_name, expected_amount, currency)
+          VALUES (S.po_number, S.vendor_name, S.expected_amount, S.currency)
+      `,
+      location,
+    }),
   ]);
 }
 
 export interface DirectReconciliationResult {
   runId: string;
   gcsUri: string;
-  status: 'matched' | 'po_mismatch' | 'over_threshold' | 'po_not_found' | 'failed';
+  status: 'matched' | 'po_mismatch' | 'over_threshold' | 'po_not_found' | 'provider_outage' | 'failed';
   matched: boolean;
   reason: string;
   destination: string;
@@ -402,7 +415,9 @@ export async function getDirectResultByGcsUri(
     reasonCode === 'over_threshold' ||
     reasonCode === 'po_not_found'
       ? reasonCode
-      : 'failed';
+      : reasonCode === 'model_error' || reasonCode === 'rate_limit_429'
+        ? 'provider_outage'
+        : 'failed';
 
   return {
     runId: excRow!.run_id,
