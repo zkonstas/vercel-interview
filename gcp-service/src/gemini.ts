@@ -74,10 +74,14 @@ function getGenAIClient(): GoogleGenAI {
  * unified cost telemetry), and Vercel Workflows (durable step retries).
  */
 export async function extractInvoiceWithGemini(
-  pdfBuffer: Buffer
+  pdfBuffer: Buffer,
+  options?: {
+    simulateParseError?: boolean;
+    onAttempt?: (attempt: number, maxAttempts: number) => void;
+  }
 ): Promise<ExtractionResult> {
   const modelVersion = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-  const ai = getGenAIClient();
+  const ai = options?.simulateParseError ? null : getGenAIClient();
   const pdfBase64 = pdfBuffer.toString('base64');
 
   const maxAttempts = 3;
@@ -91,38 +95,53 @@ export async function extractInvoiceWithGemini(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (attempt > 1) {
       retryCount++;
-      await sleep(500 * Math.pow(2, attempt - 2));
+      await sleep(options?.simulateParseError ? 450 : 500 * Math.pow(2, attempt - 2));
     }
+
+    options?.onAttempt?.(attempt, maxAttempts);
 
     const attemptStart = Date.now();
     try {
-      const response = await ai.models.generateContent({
-        model: modelVersion,
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType: 'application/pdf',
-                  data: pdfBase64,
-                },
-              },
-              { text: EXTRACTION_PROMPT },
-            ],
+      let rawText: string;
+      if (options?.simulateParseError) {
+        await sleep(550);
+        totalModelLatencyMs += Date.now() - attemptStart;
+        inputTokens += 640;
+        outputTokens += 92;
+        rawText = JSON.stringify({
+          invoiceNumber: 'INV-109',
+          vendorName: 'Harborline Drayage',
+          poNumber: '',
+          totalAmount: '$1,950 approx',
+        });
+      } else {
+        const response = await ai!.models.generateContent({
+          model: modelVersion,
+          config: {
+            temperature: 0,
+            responseMimeType: 'application/json',
           },
-        ],
-      });
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: 'application/pdf',
+                    data: pdfBase64,
+                  },
+                },
+                { text: EXTRACTION_PROMPT },
+              ],
+            },
+          ],
+        });
 
-      totalModelLatencyMs += Date.now() - attemptStart;
-      inputTokens += response.usageMetadata?.promptTokenCount ?? 0;
-      outputTokens += response.usageMetadata?.candidatesTokenCount ?? 0;
-
-      const rawText = (response.text || '').trim();
+        totalModelLatencyMs += Date.now() - attemptStart;
+        inputTokens += response.usageMetadata?.promptTokenCount ?? 0;
+        outputTokens += response.usageMetadata?.candidatesTokenCount ?? 0;
+        rawText = (response.text || '').trim();
+      }
       const cleaned = rawText
         .replace(/^```json\s*/i, '')
         .replace(/^```\s*/i, '')
@@ -149,7 +168,9 @@ export async function extractInvoiceWithGemini(
 
       if (!invoiceNumber || !vendorName || !poNumber || !Number.isFinite(totalAmount)) {
         lastErrorType = 'json_parse_error';
-        lastRawError = `Missing or invalid required fields in JSON: ${JSON.stringify(parsed).slice(0, 300)}`;
+        lastRawError = options?.simulateParseError
+          ? 'Malformed response after 3 retry attempts (unreadable PO reference and invalid amount format)'
+          : `Missing or invalid required fields in JSON: ${JSON.stringify(parsed).slice(0, 300)}`;
         continue;
       }
 

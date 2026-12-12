@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import {
+  getDirectResultByGcsUri,
   getRecentDashboardData,
   insertApprovalEventRow,
   insertExceptionRow,
@@ -10,6 +14,7 @@ import {
   lookupPurchaseOrder,
   resetDemoTables,
   type ApprovalEventRow,
+  type DirectReconciliationResult,
   type LedgerRow,
   type RunTelemetryRow,
 } from './bigquery.js';
@@ -21,7 +26,57 @@ import {
 } from './gcs.js';
 import { extractInvoiceWithGemini } from './gemini.js';
 import { reconcileInvoice } from './reconcile.js';
-import { renderHomePage } from './ui.js';
+import { CURRENT_STATE_SAMPLES, renderHomePage } from './ui.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const SAMPLES_DIR = path.resolve(__dirname, '../samples');
+
+export type SystemStageId = 'gcs' | 'eventarc' | 'cloud_run' | 'agent_platform' | 'bigquery';
+export type SystemStageStatus = 'idle' | 'active' | 'done' | 'warning' | 'exception';
+
+export interface SystemStageState {
+  id: SystemStageId;
+  status: SystemStageStatus;
+  detail: string;
+}
+
+function createInitialStages(): SystemStageState[] {
+  return [
+    { id: 'gcs', status: 'idle', detail: 'Idle' },
+    { id: 'eventarc', status: 'idle', detail: 'Eventarc' },
+    { id: 'cloud_run', status: 'idle', detail: 'Idle' },
+    { id: 'agent_platform', status: 'idle', detail: 'Gemini Flash' },
+    { id: 'bigquery', status: 'idle', detail: 'Idle' },
+  ];
+}
+
+const liveStagesMap = new Map<string, SystemStageState[]>();
+function setStageState(
+  gcsUri: string,
+  stageId: SystemStageId,
+  status: SystemStageStatus,
+  detail: string
+): void {
+  const existing = liveStagesMap.get(gcsUri) ?? createInitialStages();
+  const next = existing.map((stage) =>
+    stage.id === stageId ? { ...stage, status, detail } : stage
+  );
+  liveStagesMap.set(gcsUri, next);
+  if (liveStagesMap.size > 100) {
+    const oldestKey = liveStagesMap.keys().next().value;
+    if (oldestKey) liveStagesMap.delete(oldestKey);
+  }
+}
+
+const directResultCache = new Map<string, DirectReconciliationResult>();
+function cacheDirectResult(result: DirectReconciliationResult): void {
+  directResultCache.set(result.gcsUri, result);
+  if (directResultCache.size > 100) {
+    const oldestKey = directResultCache.keys().next().value;
+    if (oldestKey) directResultCache.delete(oldestKey);
+  }
+}
 
 const app = express();
 app.use(express.json({ type: ['application/json', 'application/cloudevents+json'] }));
@@ -57,39 +112,305 @@ app.get('/healthz', (_req, res) => {
 });
 
 /**
- * Part 1 Current-State Dashboard (100% GCP):
- * Kept live at GET / so teams can compare the original
- * Cloud Run + Vertex AI pipeline side-by-side against the Vercel Ops Triage UI.
+ * Part 1 Current-State UI (100% GCP):
+ * Minimal invoice selector + side-by-side Invoice vs. BigQuery PO reconciliation view.
  */
-app.get('/', async (req, res) => {
-  const message = typeof req.query.msg === 'string' ? req.query.msg : undefined;
-  const error = typeof req.query.err === 'string' ? req.query.err : undefined;
+app.get('/', (_req, res) => {
+  res.status(200).type('html').send(renderHomePage());
+});
+
+/**
+ * Download one of the bundled sample vendor invoice PDFs.
+ */
+app.get('/samples/:filename', async (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  const sample = CURRENT_STATE_SAMPLES.find((item) => item.filename === filename);
+  if (!sample) {
+    res.status(404).json({ error: 'Sample invoice not found' });
+    return;
+  }
 
   try {
-    const data = await getRecentDashboardData();
-    const gcpRuns = data.runs.filter((r) => r.pipeline_source === 'gcp_direct');
-    const html = renderHomePage({
-      bucket: process.env.GCS_BUCKET || 'unset',
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-      message,
-      error,
-      purchaseOrders: data.purchaseOrders,
-      ledger: data.ledger,
-      exceptions: data.exceptions,
-      runs: gcpRuns,
-    });
-    res.status(200).type('html').send(html);
+    const filePath = path.join(SAMPLES_DIR, sample.filename);
+    const pdfBuffer = await fs.readFile(filePath);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'application/pdf')
+      .setHeader('Content-Disposition', `attachment; filename="${sample.filename}"`)
+      .send(pdfBuffer);
   } catch (err) {
-    const html = renderHomePage({
-      bucket: process.env.GCS_BUCKET || 'unset',
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-      error: `Failed to query BigQuery: ${(err as Error).message}`,
-      purchaseOrders: [],
-      ledger: [],
-      exceptions: [],
-      runs: [],
+    console.error('[GET /samples] Failed to read sample PDF:', err);
+    res.status(500).json({ error: 'Failed to load sample PDF' });
+  }
+});
+
+/**
+ * Upload one of the bundled sample PDFs into GCS with the `gcp-` prefix so
+ * Eventarc triggers the direct GCP reconciliation pipeline.
+ * When LOCAL_PREVIEW=true (local dev only; never set on Cloud Run), simulates
+ * the async reconciliation locally so UI edits can be previewed without Eventarc.
+ */
+app.post('/reconcile-sample', async (req, res) => {
+  const sampleId = typeof req.body?.sampleId === 'string' ? req.body.sampleId.trim() : '';
+  const sample = CURRENT_STATE_SAMPLES.find((item) => item.id === sampleId);
+  if (!sample) {
+    res.status(400).json({ error: 'Invalid sample invoice selection' });
+    return;
+  }
+
+  if (process.env.LOCAL_PREVIEW === 'true') {
+    const objectName = `invoices/${Date.now()}-gcp-${sample.filename}`;
+    const gcsUri = `gs://local-preview/${objectName}`;
+    const runId = crypto.randomUUID();
+
+    setStageState(gcsUri, 'gcs', 'done', 'PDF stored');
+    setStageState(gcsUri, 'eventarc', 'active', 'Eventarc');
+
+    if (sample.id === 'inv-109') {
+      setTimeout(() => {
+        setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
+        setStageState(gcsUri, 'cloud_run', 'active', 'Reading invoice PDF...');
+      }, 400);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Calling model (1/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Attempt 1/3...');
+      }, 850);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Retrying (2/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Retry 2/3...');
+      }, 1500);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'cloud_run', 'active', 'Retrying (3/3)...');
+        setStageState(gcsUri, 'agent_platform', 'active', 'Retry 3/3...');
+      }, 2150);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'agent_platform', 'done', 'Returned untyped output');
+        setStageState(gcsUri, 'cloud_run', 'warning', 'Parse error · 3 retries');
+        setStageState(gcsUri, 'bigquery', 'active', 'Saving exception...');
+      }, 2800);
+
+      setTimeout(() => {
+        setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
+        cacheDirectResult({
+          runId,
+          gcsUri,
+          status: 'failed',
+          matched: false,
+          reason:
+            'Malformed response after 3 retry attempts (unreadable PO reference and invalid amount format)',
+          destination: 'finance_recon.invoice_exceptions',
+          thresholdUsd: 5000,
+          modelVersion: 'gemini-3.5-flash',
+          totalDurationMs: 3250,
+          invoice: {
+            invoiceNumber: 'INV-109',
+            poNumber: null,
+            vendorName: 'Harborline Drayage',
+            totalAmount: null,
+            currency: 'USD',
+          },
+          purchaseOrder: null,
+          parseIssues: {
+            poRef: 'Unreadable',
+            amount: 'Invalid ("$1,950 approx")',
+          },
+        });
+      }, 3250);
+
+      res.status(200).json({
+        ok: true,
+        sampleId: sample.id,
+        filename: sample.filename,
+        objectName,
+        gcsUri,
+        stages: liveStagesMap.get(gcsUri) ?? createInitialStages(),
+      });
+      return;
+    }
+
+    setTimeout(() => {
+      setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
+      setStageState(gcsUri, 'cloud_run', 'active', 'Reading invoice PDF...');
+    }, 450);
+
+    setTimeout(() => {
+      setStageState(gcsUri, 'cloud_run', 'active', 'Waiting on Gemini...');
+      setStageState(gcsUri, 'agent_platform', 'active', 'Extracting PDF...');
+    }, 950);
+
+    setTimeout(() => {
+      setStageState(gcsUri, 'agent_platform', 'done', '1.4s · Gemini Flash');
+      setStageState(gcsUri, 'cloud_run', 'active', 'Reconciling...');
+      setStageState(gcsUri, 'bigquery', 'active', 'Lookup PO & save...');
+    }, 2200);
+
+    setTimeout(() => {
+      setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+      if (sample.id === 'inv-101') {
+        setStageState(gcsUri, 'bigquery', 'done', 'Auto-approved');
+        cacheDirectResult({
+          runId,
+          gcsUri,
+          status: 'matched',
+          matched: true,
+          reason: 'Exact match against PO-5001 within auto-approval limit',
+          destination: 'finance_recon.invoice_ledger',
+          thresholdUsd: 5000,
+          modelVersion: 'gemini-3.5-flash',
+          totalDurationMs: 2700,
+          invoice: {
+            invoiceNumber: 'INV-101',
+            poNumber: 'PO-5001',
+            vendorName: 'Acme Freight Logistics',
+            totalAmount: 1200,
+            currency: 'USD',
+          },
+          purchaseOrder: {
+            poNumber: 'PO-5001',
+            vendorName: 'Acme Freight Logistics',
+            expectedAmount: 1200,
+            currency: 'USD',
+          },
+        });
+      } else if (sample.id === 'inv-103') {
+        setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
+        cacheDirectResult({
+          runId,
+          gcsUri,
+          status: 'over_threshold',
+          matched: false,
+          reason: 'Invoice amount ($6,400.00) exceeds $5,000.00 auto-approval threshold',
+          destination: 'finance_recon.invoice_exceptions',
+          thresholdUsd: 5000,
+          modelVersion: 'gemini-3.5-flash',
+          totalDurationMs: 2700,
+          invoice: {
+            invoiceNumber: 'INV-103',
+            poNumber: 'PO-5003',
+            vendorName: 'Pacific Container Corp',
+            totalAmount: 6400,
+            currency: 'USD',
+          },
+          purchaseOrder: {
+            poNumber: 'PO-5003',
+            vendorName: 'Pacific Container Corp',
+            expectedAmount: 6400,
+            currency: 'USD',
+          },
+        });
+      } else {
+        setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
+        cacheDirectResult({
+          runId,
+          gcsUri,
+          status: 'po_mismatch',
+          matched: false,
+          reason: 'Invoice amount ($3,850.00) does not match PO PO-5002 expected amount ($3,200.00)',
+          destination: 'finance_recon.invoice_exceptions',
+          thresholdUsd: 5000,
+          modelVersion: 'gemini-3.5-flash',
+          totalDurationMs: 2700,
+          invoice: {
+            invoiceNumber: 'INV-102',
+            poNumber: 'PO-5002',
+            vendorName: 'Summit Cold Chain',
+            totalAmount: 3850,
+            currency: 'USD',
+          },
+          purchaseOrder: {
+            poNumber: 'PO-5002',
+            vendorName: 'Summit Cold Chain',
+            expectedAmount: 3200,
+            currency: 'USD',
+          },
+        });
+      }
+    }, 2700);
+
+    res.status(200).json({
+      ok: true,
+      sampleId: sample.id,
+      filename: sample.filename,
+      objectName,
+      gcsUri,
+      stages: liveStagesMap.get(gcsUri) ?? createInitialStages(),
     });
-    res.status(200).type('html').send(html);
+    return;
+  }
+
+  try {
+    const filePath = path.join(SAMPLES_DIR, sample.filename);
+    const pdfBuffer = await fs.readFile(filePath);
+    const uploadPrefix = sample.id === 'inv-109' ? 'gcp-parsefail-' : 'gcp-';
+    const uploaded = await uploadInvoicePdf(pdfBuffer, `${uploadPrefix}${sample.filename}`);
+    setStageState(uploaded.gcsUri, 'gcs', 'done', 'PDF stored');
+    setStageState(uploaded.gcsUri, 'eventarc', 'active', 'Eventarc');
+    res.status(200).json({
+      ok: true,
+      sampleId: sample.id,
+      filename: sample.filename,
+      objectName: uploaded.name,
+      gcsUri: uploaded.gcsUri,
+      stages: liveStagesMap.get(uploaded.gcsUri) ?? createInitialStages(),
+    });
+  } catch (err) {
+    console.error('[POST /reconcile-sample] Failed:', err);
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/**
+ * Poll for a completed direct GCP reconciliation result + live system stage status.
+ * Reads from the local cache first and falls back to BigQuery for multi-instance safety.
+ */
+app.get('/reconcile-result', async (req, res) => {
+  const gcsUri = typeof req.query.gcsUri === 'string' ? req.query.gcsUri.trim() : '';
+  if (!gcsUri || !gcsUri.startsWith('gs://')) {
+    res.status(400).json({ error: 'Valid gcsUri query parameter is required' });
+    return;
+  }
+
+  const stages = liveStagesMap.get(gcsUri) ?? createInitialStages();
+  const cached = directResultCache.get(gcsUri);
+  if (cached) {
+    res.status(200).json({ ready: true, stages, result: cached });
+    return;
+  }
+
+  if (process.env.LOCAL_PREVIEW === 'true') {
+    res.status(200).json({ ready: false, stages });
+    return;
+  }
+
+  try {
+    const fromBigQuery = await getDirectResultByGcsUri(gcsUri);
+    if (fromBigQuery) {
+      setStageState(gcsUri, 'gcs', 'done', 'PDF stored');
+      setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
+      setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+      setStageState(gcsUri, 'agent_platform', 'done', fromBigQuery.modelVersion || 'Gemini Flash');
+      setStageState(
+        gcsUri,
+        'bigquery',
+        fromBigQuery.matched ? 'done' : 'warning',
+        fromBigQuery.matched ? 'Auto-approved' : 'Held for manual review'
+      );
+      cacheDirectResult(fromBigQuery);
+      res.status(200).json({
+        ready: true,
+        stages: liveStagesMap.get(gcsUri) ?? createInitialStages(),
+        result: fromBigQuery,
+      });
+      return;
+    }
+    res.status(200).json({ ready: false, stages });
+  } catch (err) {
+    console.error('[GET /reconcile-result] Query error:', err);
+    res.status(500).json({ error: (err as Error).message });
   }
 });
 
@@ -344,22 +665,56 @@ async function processDirectGcpInvoice(
   const gcsUri = `gs://${bucket}/${objectName}`;
   console.log(`[intake] run=${runId} starting for ${gcsUri}`);
 
+  setStageState(gcsUri, 'gcs', 'done', 'PDF stored');
+  setStageState(gcsUri, 'eventarc', 'done', 'Eventarc');
+  setStageState(gcsUri, 'cloud_run', 'active', 'Reading invoice PDF...');
+
   try {
     const signedUrl = await getSignedReadUrl(bucket, objectName);
     const pdfBuffer = await downloadPdfFromSignedUrl(signedUrl);
-    const extraction = await extractInvoiceWithGemini(pdfBuffer);
+    const simulateParseError = objectName.toLowerCase().includes('-parsefail-');
+    setStageState(gcsUri, 'cloud_run', 'active', 'Waiting on Gemini...');
+    setStageState(gcsUri, 'agent_platform', 'active', 'Extracting PDF...');
+
+    const extraction = await extractInvoiceWithGemini(pdfBuffer, {
+      simulateParseError,
+      onAttempt: (attempt, maxAttempts) => {
+        if (attempt === 1) {
+          setStageState(gcsUri, 'cloud_run', 'active', `Calling model (1/${maxAttempts})...`);
+          setStageState(gcsUri, 'agent_platform', 'active', `Attempt 1/${maxAttempts}...`);
+        } else {
+          setStageState(gcsUri, 'cloud_run', 'active', `Retrying (${attempt}/${maxAttempts})...`);
+          setStageState(gcsUri, 'agent_platform', 'active', `Retry ${attempt}/${maxAttempts}...`);
+        }
+      },
+    });
 
     if (!extraction.success || !extraction.data) {
+      const isParseError = extraction.errorType === 'json_parse_error';
+      const retryLabel =
+        extraction.retryCount > 0
+          ? `Parse error · ${extraction.retryCount + 1} retries`
+          : 'Parse error';
+      if (isParseError) {
+        setStageState(gcsUri, 'agent_platform', 'done', 'Returned untyped output');
+        setStageState(gcsUri, 'cloud_run', 'warning', retryLabel);
+      } else {
+        setStageState(gcsUri, 'agent_platform', 'exception', extraction.errorType || 'Model error');
+        setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+      }
+      setStageState(gcsUri, 'bigquery', 'active', 'Saving exception...');
       const completedAt = new Date().toISOString();
       const totalDurationMs = Date.now() - runStart;
-      const fallbackInvoiceId = objectName.split('/').pop() || runId;
+      const fallbackInvoiceId = simulateParseError
+        ? 'INV-109'
+        : objectName.split('/').pop() || runId;
 
       await Promise.all([
         insertExceptionRow({
           run_id: runId,
           invoice_id: fallbackInvoiceId,
           po_number: null,
-          vendor_name: null,
+          vendor_name: simulateParseError ? 'Harborline Drayage' : null,
           invoice_amount: null,
           po_amount: null,
           exception_reason: extraction.errorType || 'model_error',
@@ -390,15 +745,45 @@ async function processDirectGcpInvoice(
         }),
       ]);
 
+      setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
       console.error(`[intake] run=${runId} extraction failed: ${extraction.rawError}`);
+      cacheDirectResult({
+        runId,
+        gcsUri,
+        status: 'failed',
+        matched: false,
+        reason: extraction.rawError || 'Extraction failed after retries',
+        destination: 'finance_recon.invoice_exceptions',
+        thresholdUsd: Number(process.env.APPROVAL_THRESHOLD_USD || '5000'),
+        modelVersion: extraction.modelVersion,
+        totalDurationMs,
+        invoice: {
+          invoiceNumber: fallbackInvoiceId,
+          poNumber: null,
+          vendorName: simulateParseError ? 'Harborline Drayage' : null,
+          totalAmount: null,
+          currency: 'USD',
+        },
+        purchaseOrder: null,
+        parseIssues: {
+          poRef: 'Unreadable',
+          amount: simulateParseError ? 'Invalid ("$1,950 approx")' : 'Unparseable amount',
+        },
+      });
       return { runId, status: 'failed', errorType: extraction.errorType };
     }
+
+    const modelSec = (extraction.modelLatencyMs / 1000).toFixed(1);
+    setStageState(gcsUri, 'agent_platform', 'done', `${modelSec}s · Gemini Flash`);
+    setStageState(gcsUri, 'cloud_run', 'active', 'Reconciling...');
+    setStageState(gcsUri, 'bigquery', 'active', 'Lookup PO & save...');
 
     const invoice = extraction.data;
     const po = await lookupPurchaseOrder(invoice.poNumber);
     const decision = reconcileInvoice(invoice, po);
     const completedAt = new Date().toISOString();
     const totalDurationMs = Date.now() - runStart;
+    const thresholdUsd = Number(process.env.APPROVAL_THRESHOLD_USD || '5000');
 
     if (decision.approved && po) {
       await Promise.all([
@@ -436,6 +821,32 @@ async function processDirectGcpInvoice(
           completed_at: completedAt,
         }),
       ]);
+      setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+      setStageState(gcsUri, 'bigquery', 'done', 'Auto-approved');
+      cacheDirectResult({
+        runId,
+        gcsUri,
+        status: 'matched',
+        matched: true,
+        reason: decision.details,
+        destination: 'finance_recon.invoice_ledger',
+        thresholdUsd,
+        modelVersion: extraction.modelVersion,
+        totalDurationMs,
+        invoice: {
+          invoiceNumber: invoice.invoiceNumber,
+          poNumber: invoice.poNumber,
+          vendorName: invoice.vendorName,
+          totalAmount: invoice.totalAmount,
+          currency: invoice.currency || 'USD',
+        },
+        purchaseOrder: {
+          poNumber: po.po_number,
+          vendorName: po.vendor_name,
+          expectedAmount: Number(po.expected_amount),
+          currency: po.currency || 'USD',
+        },
+      });
       console.log(`[intake] run=${runId} auto-approved ${invoice.invoiceNumber} ($${invoice.totalAmount})`);
       return { runId, status: 'auto_approved', invoice };
     }
@@ -475,6 +886,41 @@ async function processDirectGcpInvoice(
         completed_at: completedAt,
       }),
     ]);
+
+    setStageState(gcsUri, 'cloud_run', 'done', 'Completed');
+    setStageState(gcsUri, 'bigquery', 'warning', 'Held for manual review');
+
+    cacheDirectResult({
+      runId,
+      gcsUri,
+      status:
+        decision.reason === 'po_mismatch' ||
+        decision.reason === 'over_threshold' ||
+        decision.reason === 'po_not_found'
+          ? decision.reason
+          : 'failed',
+      matched: false,
+      reason: decision.details,
+      destination: 'finance_recon.invoice_exceptions',
+      thresholdUsd,
+      modelVersion: extraction.modelVersion,
+      totalDurationMs,
+      invoice: {
+        invoiceNumber: invoice.invoiceNumber,
+        poNumber: invoice.poNumber,
+        vendorName: invoice.vendorName,
+        totalAmount: invoice.totalAmount,
+        currency: invoice.currency || 'USD',
+      },
+      purchaseOrder: po
+        ? {
+            poNumber: po.po_number,
+            vendorName: po.vendor_name,
+            expectedAmount: Number(po.expected_amount),
+            currency: po.currency || 'USD',
+          }
+        : null,
+    });
 
     console.log(`[intake] run=${runId} routed ${invoice.invoiceNumber} to exceptions (${decision.reason})`);
     return { runId, status: 'exception_manual', reason: decision.reason };

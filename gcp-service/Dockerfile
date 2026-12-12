@@ -7,6 +7,7 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY samples ./samples
 RUN npm run build
 
 ENV PORT=8080

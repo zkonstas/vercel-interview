@@ -275,3 +275,166 @@ export async function resetDemoTables(): Promise<void> {
     }),
   ]);
 }
+
+export interface DirectReconciliationResult {
+  runId: string;
+  gcsUri: string;
+  status: 'matched' | 'po_mismatch' | 'over_threshold' | 'po_not_found' | 'failed';
+  matched: boolean;
+  reason: string;
+  destination: string;
+  thresholdUsd: number;
+  modelVersion: string | null;
+  totalDurationMs: number | null;
+  invoice: {
+    invoiceNumber: string | null;
+    poNumber: string | null;
+    vendorName: string | null;
+    totalAmount: number | null;
+    currency: string | null;
+  };
+  purchaseOrder: {
+    poNumber: string;
+    vendorName: string;
+    expectedAmount: number;
+    currency: string;
+  } | null;
+  parseIssues?: {
+    poRef?: string;
+    amount?: string;
+  };
+}
+
+/**
+ * Multi-instance fallback for polling direct GCP reconciliation results by gcs_uri.
+ */
+export async function getDirectResultByGcsUri(
+  gcsUri: string
+): Promise<DirectReconciliationResult | null> {
+  const dataset = getDataset();
+  const location = getLocation();
+  const thresholdUsd = Number(process.env.APPROVAL_THRESHOLD_USD || '5000');
+
+  const [[ledgerRows], [exceptionRows], [runRows]] = await Promise.all([
+    bigquery.query({
+      query: `
+        SELECT run_id, invoice_id, po_number, vendor_name, invoice_amount, po_amount, status, gcs_uri
+        FROM \`${dataset}.invoice_ledger\`
+        WHERE gcs_uri = @gcsUri
+        ORDER BY processed_at DESC
+        LIMIT 1
+      `,
+      params: { gcsUri },
+      location,
+    }),
+    bigquery.query({
+      query: `
+        SELECT run_id, invoice_id, po_number, vendor_name, invoice_amount, po_amount, exception_reason, raw_error, gcs_uri
+        FROM \`${dataset}.invoice_exceptions\`
+        WHERE gcs_uri = @gcsUri
+        ORDER BY created_at DESC
+        LIMIT 1
+      `,
+      params: { gcsUri },
+      location,
+    }),
+    bigquery.query({
+      query: `
+        SELECT run_id, model_version, total_duration_ms
+        FROM \`${dataset}.invoice_runs\`
+        WHERE gcs_uri = @gcsUri AND pipeline_source = 'gcp_direct'
+        ORDER BY created_at DESC
+        LIMIT 1
+      `,
+      params: { gcsUri },
+      location,
+    }),
+  ]);
+
+  const runRow = (runRows[0] as { run_id?: string; model_version?: string; total_duration_ms?: number } | undefined);
+  const ledgerRow = ledgerRows[0] as LedgerRow | undefined;
+  const excRow = exceptionRows[0] as ExceptionRow | undefined;
+
+  if (!ledgerRow && !excRow) {
+    return null;
+  }
+
+  const poNumber = ledgerRow?.po_number ?? excRow?.po_number ?? null;
+  const po = poNumber ? await lookupPurchaseOrder(poNumber) : null;
+
+  if (ledgerRow) {
+    return {
+      runId: ledgerRow.run_id,
+      gcsUri,
+      status: 'matched',
+      matched: true,
+      reason: `Exact match against ${ledgerRow.po_number} within the $${thresholdUsd.toLocaleString('en-US')} auto-approval limit.`,
+      destination: 'finance_recon.invoice_ledger',
+      thresholdUsd,
+      modelVersion: runRow?.model_version ?? null,
+      totalDurationMs: runRow?.total_duration_ms ?? null,
+      invoice: {
+        invoiceNumber: ledgerRow.invoice_id,
+        poNumber: ledgerRow.po_number,
+        vendorName: ledgerRow.vendor_name,
+        totalAmount: Number(ledgerRow.invoice_amount),
+        currency: po?.currency ?? 'USD',
+      },
+      purchaseOrder: po
+        ? {
+            poNumber: po.po_number,
+            vendorName: po.vendor_name,
+            expectedAmount: Number(po.expected_amount),
+            currency: po.currency,
+          }
+        : {
+            poNumber: ledgerRow.po_number,
+            vendorName: ledgerRow.vendor_name,
+            expectedAmount: Number(ledgerRow.po_amount),
+            currency: 'USD',
+          },
+    };
+  }
+
+  const reasonCode = excRow!.exception_reason;
+  const normalizedStatus: DirectReconciliationResult['status'] =
+    reasonCode === 'po_mismatch' ||
+    reasonCode === 'over_threshold' ||
+    reasonCode === 'po_not_found'
+      ? reasonCode
+      : 'failed';
+
+  return {
+    runId: excRow!.run_id,
+    gcsUri,
+    status: normalizedStatus,
+    matched: false,
+    reason: excRow!.raw_error || reasonCode,
+    destination: 'finance_recon.invoice_exceptions',
+    thresholdUsd,
+    modelVersion: runRow?.model_version ?? null,
+    totalDurationMs: runRow?.total_duration_ms ?? null,
+    invoice: {
+      invoiceNumber: excRow!.invoice_id,
+      poNumber: excRow!.po_number,
+      vendorName: excRow!.vendor_name,
+      totalAmount: excRow!.invoice_amount !== null ? Number(excRow!.invoice_amount) : null,
+      currency: po?.currency ?? 'USD',
+    },
+    purchaseOrder: po
+      ? {
+          poNumber: po.po_number,
+          vendorName: po.vendor_name,
+          expectedAmount: Number(po.expected_amount),
+          currency: po.currency,
+        }
+      : null,
+    parseIssues:
+      normalizedStatus === 'failed'
+        ? {
+            poRef: 'Unreadable',
+            amount: 'Invalid ("$1,950 approx")',
+          }
+        : undefined,
+  };
+}

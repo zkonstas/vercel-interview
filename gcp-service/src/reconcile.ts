@@ -7,6 +7,10 @@ export interface ReconciliationDecision {
   details: string;
 }
 
+function fmtMoney(amount: number): string {
+  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function reconcileInvoice(
   invoice: ExtractedInvoice,
   po: PurchaseOrderRow | null
@@ -17,7 +21,7 @@ export function reconcileInvoice(
     return {
       approved: false,
       reason: 'po_not_found',
-      details: `Purchase Order ${invoice.poNumber} was not found in BigQuery`,
+      details: `Purchase Order ${invoice.poNumber} was not found`,
     };
   }
 
@@ -26,7 +30,7 @@ export function reconcileInvoice(
     return {
       approved: false,
       reason: 'po_mismatch',
-      details: `Invoice amount ($${invoice.totalAmount.toFixed(2)}) does not match PO ${po.po_number} expected amount ($${po.expected_amount.toFixed(2)})`,
+      details: `Invoice amount (${fmtMoney(invoice.totalAmount)}) does not match PO ${po.po_number} expected amount (${fmtMoney(po.expected_amount)})`,
     };
   }
 
@@ -34,7 +38,7 @@ export function reconcileInvoice(
     return {
       approved: false,
       reason: 'over_threshold',
-      details: `Invoice amount ($${invoice.totalAmount.toFixed(2)}) exceeds $${threshold.toFixed(2)} auto-approval threshold`,
+      details: `Invoice amount (${fmtMoney(invoice.totalAmount)}) exceeds ${fmtMoney(threshold)} auto-approval threshold`,
     };
   }
 
