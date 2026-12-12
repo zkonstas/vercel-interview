@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import {
+  closeOpenApprovalEvents,
   getDirectResultByGcsUri,
   getRecentDashboardData,
   insertApprovalEventRow,
@@ -12,7 +13,6 @@ import {
   insertLedgerRow,
   insertRunRow,
   lookupPurchaseOrder,
-  resetDemoTables,
   type ApprovalEventRow,
   type DirectReconciliationResult,
   type LedgerRow,
@@ -711,14 +711,14 @@ app.get('/dashboard', requireBridgeAuth, async (_req, res) => {
 });
 
 /**
- * Demo helper: resets BigQuery back to the clean Part 1 baseline (INV-101, INV-102, INV-103)
- * and returns the refreshed dashboard snapshot in a single round-trip.
+ * Stateless demo reset: appends closing 'cancelled' rows for any open approval workflows
+ * without truncating or deleting BigQuery tables, then returns the refreshed snapshot.
  */
 app.post('/reset', requireBridgeAuth, async (_req, res) => {
   try {
     directResultCache.clear();
     liveStagesMap.clear();
-    await resetDemoTables();
+    await closeOpenApprovalEvents();
     const data = await getRecentDashboardData();
     res.status(200).json({ ok: true, data });
   } catch (err) {
@@ -728,20 +728,13 @@ app.post('/reset', requireBridgeAuth, async (_req, res) => {
 });
 
 /**
- * Current State UI reset endpoint: clears cached runs/stages and resets BigQuery baseline.
+ * Current State UI reset endpoint: clears in-memory caches for a clean UI state
+ * while leaving all BigQuery audit rows appended intact.
  */
 app.post('/reset-demo', async (_req, res) => {
-  try {
-    directResultCache.clear();
-    liveStagesMap.clear();
-    if (process.env.LOCAL_PREVIEW !== 'true') {
-      await resetDemoTables();
-    }
-    res.status(200).json({ ok: true });
-  } catch (err) {
-    console.error('[POST /reset-demo] Error:', err);
-    res.status(500).json({ error: (err as Error).message });
-  }
+  directResultCache.clear();
+  liveStagesMap.clear();
+  res.status(200).json({ ok: true });
 });
 
 /**

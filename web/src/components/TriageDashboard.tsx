@@ -548,6 +548,8 @@ export function TriageDashboard({
         throw new Error(json.error || `HTTP ${res.status}`);
       }
       setData(json.data);
+      setSelectedSampleId(CANNED_INVOICES[0].id);
+      setSimulateOutage(false);
       setActiveFlight(null);
       setSelectedRunId(null);
       setStreamRunId(null);

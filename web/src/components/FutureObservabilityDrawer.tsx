@@ -112,8 +112,8 @@ function computeDiagramStates(params: {
         detail: fallbackUsed ? 'Failing over...' : 'Routing...',
       };
       if (fallbackUsed) {
-        s.vertexConn = 'warning';
-        s.agentPlatform = { status: 'warning', detail: 'Primary unavailable' };
+        s.vertexConn = 'exception';
+        s.agentPlatform = { status: 'exception', detail: 'Primary unavailable' };
         s.openaiConn = 'active';
         s.openai = { status: 'active', detail: 'Extracting PDF...' };
         s.pipelineHint = 'AI Gateway failing over to OpenAI GPT-5 mini';
@@ -140,8 +140,8 @@ function computeDiagramStates(params: {
         detail: fallbackUsed ? 'Failover routed' : 'Routed',
       };
       if (fallbackUsed) {
-        s.vertexConn = 'warning';
-        s.agentPlatform = { status: 'warning', detail: 'Unavailable' };
+        s.vertexConn = 'exception';
+        s.agentPlatform = { status: 'exception', detail: 'Unavailable (503)' };
         s.openaiConn = 'done';
         s.openai = { status: 'done', detail: 'Completed' };
       } else {
@@ -228,7 +228,8 @@ function computeDiagramStates(params: {
     s.bridgeConn = 'active';
     s.workflow = { status: 'active', detail: 'Starting...' };
     if (activeFlight.simulateFailover) {
-      s.agentPlatform = { status: 'warning', detail: 'Outage simulated' };
+      s.vertexConn = 'exception';
+      s.agentPlatform = { status: 'exception', detail: 'Outage simulated' };
     }
     s.pipelineHint = 'Eventarc forwarding to Cloud Run -> Vercel Workflow';
     return s;
@@ -270,8 +271,8 @@ function computeDiagramStates(params: {
       detail: fallbackUsed ? 'Failover routed' : 'Routed',
     };
     if (fallbackUsed) {
-      s.vertexConn = 'warning';
-      s.agentPlatform = { status: 'warning', detail: 'Unavailable' };
+      s.vertexConn = 'exception';
+      s.agentPlatform = { status: 'exception', detail: 'Unavailable (503)' };
       s.openaiConn = 'done';
       s.openai = { status: 'done', detail: 'Completed' };
     } else {
@@ -304,8 +305,8 @@ function computeDiagramStates(params: {
       detail: fallbackUsed ? 'Failover routed' : 'Routed',
     };
     if (fallbackUsed) {
-      s.vertexConn = 'warning';
-      s.agentPlatform = { status: 'warning', detail: 'Unavailable' };
+      s.vertexConn = 'exception';
+      s.agentPlatform = { status: 'exception', detail: 'Unavailable (503)' };
       s.openaiConn = 'done';
       s.openai = { status: 'done', detail: 'Completed' };
     } else {

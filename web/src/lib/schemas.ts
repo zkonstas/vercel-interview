@@ -35,7 +35,7 @@ export interface PurchaseOrder {
 export interface ApprovalEvent {
   run_id: string;
   hook_token: string;
-  event_type: 'paused' | 'approved' | 'rejected';
+  event_type: 'paused' | 'approved' | 'rejected' | 'cancelled';
   invoice_id: string;
   po_number: string | null;
   vendor_name: string | null;

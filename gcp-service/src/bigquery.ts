@@ -68,7 +68,7 @@ export interface RunTelemetryRow {
 export interface ApprovalEventRow {
   run_id: string;
   hook_token: string;
-  event_type: 'paused' | 'approved' | 'rejected';
+  event_type: 'paused' | 'approved' | 'rejected' | 'cancelled';
   invoice_id: string;
   po_number: string | null;
   vendor_name: string | null;
@@ -121,19 +121,183 @@ export async function lookupPurchaseOrder(
 }
 
 export async function insertLedgerRow(row: LedgerRow): Promise<void> {
-  await bigquery.dataset(getDataset()).table('invoice_ledger').insert([row]);
+  const dataset = getDataset();
+  await bigquery.query({
+    query: `
+      INSERT INTO \`${dataset}.invoice_ledger\`
+        (run_id, invoice_id, po_number, vendor_name, invoice_amount, po_amount, status, gcs_uri, approved_by, processed_at)
+      VALUES
+        (@run_id, @invoice_id, @po_number, @vendor_name, @invoice_amount, @po_amount, @status, @gcs_uri, @approved_by, TIMESTAMP(@processed_at))
+    `,
+    params: {
+      run_id: row.run_id,
+      invoice_id: row.invoice_id,
+      po_number: row.po_number,
+      vendor_name: row.vendor_name,
+      invoice_amount: row.invoice_amount,
+      po_amount: row.po_amount,
+      status: row.status,
+      gcs_uri: row.gcs_uri,
+      approved_by: row.approved_by,
+      processed_at: row.processed_at,
+    },
+    types: {
+      run_id: 'STRING',
+      invoice_id: 'STRING',
+      po_number: 'STRING',
+      vendor_name: 'STRING',
+      invoice_amount: 'FLOAT64',
+      po_amount: 'FLOAT64',
+      status: 'STRING',
+      gcs_uri: 'STRING',
+      approved_by: 'STRING',
+      processed_at: 'STRING',
+    },
+    location: getLocation(),
+  });
 }
 
 export async function insertExceptionRow(row: ExceptionRow): Promise<void> {
-  await bigquery.dataset(getDataset()).table('invoice_exceptions').insert([row]);
+  const dataset = getDataset();
+  await bigquery.query({
+    query: `
+      INSERT INTO \`${dataset}.invoice_exceptions\`
+        (run_id, invoice_id, po_number, vendor_name, invoice_amount, po_amount, exception_reason, raw_error, gcs_uri, created_at)
+      VALUES
+        (@run_id, @invoice_id, @po_number, @vendor_name, @invoice_amount, @po_amount, @exception_reason, @raw_error, @gcs_uri, TIMESTAMP(@created_at))
+    `,
+    params: {
+      run_id: row.run_id,
+      invoice_id: row.invoice_id,
+      po_number: row.po_number,
+      vendor_name: row.vendor_name,
+      invoice_amount: row.invoice_amount,
+      po_amount: row.po_amount,
+      exception_reason: row.exception_reason,
+      raw_error: row.raw_error,
+      gcs_uri: row.gcs_uri,
+      created_at: row.created_at,
+    },
+    types: {
+      run_id: 'STRING',
+      invoice_id: 'STRING',
+      po_number: 'STRING',
+      vendor_name: 'STRING',
+      invoice_amount: 'FLOAT64',
+      po_amount: 'FLOAT64',
+      exception_reason: 'STRING',
+      raw_error: 'STRING',
+      gcs_uri: 'STRING',
+      created_at: 'STRING',
+    },
+    location: getLocation(),
+  });
 }
 
 export async function insertRunRow(row: RunTelemetryRow): Promise<void> {
-  await bigquery.dataset(getDataset()).table('invoice_runs').insert([row]);
+  const dataset = getDataset();
+  await bigquery.query({
+    query: `
+      INSERT INTO \`${dataset}.invoice_runs\`
+        (run_id, invoice_id, po_number, gcs_uri, pipeline_source, status, total_duration_ms, model_latency_ms, human_wait_ms, model_provider, model_version, fallback_used, input_tokens, output_tokens, estimated_cost_usd, retry_count, error_type, created_at, completed_at)
+      VALUES
+        (@run_id, @invoice_id, @po_number, @gcs_uri, @pipeline_source, @status, @total_duration_ms, @model_latency_ms, @human_wait_ms, @model_provider, @model_version, @fallback_used, @input_tokens, @output_tokens, @estimated_cost_usd, @retry_count, @error_type, TIMESTAMP(@created_at), TIMESTAMP(@completed_at))
+    `,
+    params: {
+      run_id: row.run_id,
+      invoice_id: row.invoice_id,
+      po_number: row.po_number,
+      gcs_uri: row.gcs_uri,
+      pipeline_source: row.pipeline_source,
+      status: row.status,
+      total_duration_ms: Math.round(row.total_duration_ms),
+      model_latency_ms: Math.round(row.model_latency_ms),
+      human_wait_ms: row.human_wait_ms === null ? null : Math.round(row.human_wait_ms),
+      model_provider: row.model_provider,
+      model_version: row.model_version,
+      fallback_used: row.fallback_used,
+      input_tokens: Math.round(row.input_tokens),
+      output_tokens: Math.round(row.output_tokens),
+      estimated_cost_usd: row.estimated_cost_usd,
+      retry_count: Math.round(row.retry_count),
+      error_type: row.error_type,
+      created_at: row.created_at,
+      completed_at: row.completed_at,
+    },
+    types: {
+      run_id: 'STRING',
+      invoice_id: 'STRING',
+      po_number: 'STRING',
+      gcs_uri: 'STRING',
+      pipeline_source: 'STRING',
+      status: 'STRING',
+      total_duration_ms: 'INT64',
+      model_latency_ms: 'INT64',
+      human_wait_ms: 'INT64',
+      model_provider: 'STRING',
+      model_version: 'STRING',
+      fallback_used: 'BOOL',
+      input_tokens: 'INT64',
+      output_tokens: 'INT64',
+      estimated_cost_usd: 'FLOAT64',
+      retry_count: 'INT64',
+      error_type: 'STRING',
+      created_at: 'STRING',
+      completed_at: 'STRING',
+    },
+    location: getLocation(),
+  });
 }
 
 export async function insertApprovalEventRow(row: ApprovalEventRow): Promise<void> {
-  await bigquery.dataset(getDataset()).table('approval_events').insert([row]);
+  const dataset = getDataset();
+  await bigquery.query({
+    query: `
+      INSERT INTO \`${dataset}.approval_events\`
+        (run_id, hook_token, event_type, invoice_id, po_number, vendor_name, invoice_amount, po_amount, reason, details, gcs_uri, model_used, fallback_used, cost_usd, reviewer, review_note, created_at)
+      VALUES
+        (@run_id, @hook_token, @event_type, @invoice_id, @po_number, @vendor_name, @invoice_amount, @po_amount, @reason, @details, @gcs_uri, @model_used, @fallback_used, @cost_usd, @reviewer, @review_note, TIMESTAMP(@created_at))
+    `,
+    params: {
+      run_id: row.run_id,
+      hook_token: row.hook_token,
+      event_type: row.event_type,
+      invoice_id: row.invoice_id,
+      po_number: row.po_number,
+      vendor_name: row.vendor_name,
+      invoice_amount: row.invoice_amount,
+      po_amount: row.po_amount,
+      reason: row.reason,
+      details: row.details,
+      gcs_uri: row.gcs_uri,
+      model_used: row.model_used,
+      fallback_used: row.fallback_used,
+      cost_usd: row.cost_usd,
+      reviewer: row.reviewer,
+      review_note: row.review_note,
+      created_at: row.created_at,
+    },
+    types: {
+      run_id: 'STRING',
+      hook_token: 'STRING',
+      event_type: 'STRING',
+      invoice_id: 'STRING',
+      po_number: 'STRING',
+      vendor_name: 'STRING',
+      invoice_amount: 'FLOAT64',
+      po_amount: 'FLOAT64',
+      reason: 'STRING',
+      details: 'STRING',
+      gcs_uri: 'STRING',
+      model_used: 'STRING',
+      fallback_used: 'BOOL',
+      cost_usd: 'FLOAT64',
+      reviewer: 'STRING',
+      review_note: 'STRING',
+      created_at: 'STRING',
+    },
+    location: getLocation(),
+  });
 }
 
 export async function getRecentDashboardData(): Promise<{
@@ -216,77 +380,45 @@ export async function getRecentDashboardData(): Promise<{
 }
 
 /**
- * Resets BigQuery tables back to the pristine Part 1 baseline (INV-101, INV-102, INV-103)
- * while preserving the 6 Purchase Orders (PO-5001..PO-5004, PO-5006, PO-5007).
- * Uses CREATE OR REPLACE TABLE so reset works immediately even when streaming buffers are warm.
+ * Stateless demo reset: appends closing 'cancelled' events to `approval_events`
+ * for any currently paused workflows without truncating or deleting any BigQuery
+ * tables (all audit rows remain strictly append-only).
  */
-export async function resetDemoTables(): Promise<void> {
+export async function closeOpenApprovalEvents(): Promise<void> {
   const dataset = getDataset();
   const location = getLocation();
 
-  await Promise.all([
-    bigquery.query({
-      query: `
-        CREATE OR REPLACE TABLE \`${dataset}.invoice_runs\` AS
-        SELECT * FROM \`${dataset}.invoice_runs\`
-        WHERE pipeline_source = 'gcp_direct' AND invoice_id IN ('INV-101', 'INV-102', 'INV-103')
-      `,
-      location,
-    }),
-    bigquery.query({
-      query: `
-        CREATE OR REPLACE TABLE \`${dataset}.invoice_ledger\` AS
-        SELECT * FROM \`${dataset}.invoice_ledger\`
-        WHERE invoice_id = 'INV-101'
-      `,
-      location,
-    }),
-    bigquery.query({
-      query: `
-        CREATE OR REPLACE TABLE \`${dataset}.invoice_exceptions\` AS
-        SELECT * FROM \`${dataset}.invoice_exceptions\`
-        WHERE invoice_id IN ('INV-102', 'INV-103')
-      `,
-      location,
-    }),
-    bigquery.query({
-      query: `
-        CREATE OR REPLACE TABLE \`${dataset}.approval_events\` (
-          run_id STRING NOT NULL,
-          hook_token STRING NOT NULL,
-          event_type STRING NOT NULL,
-          invoice_id STRING NOT NULL,
-          po_number STRING,
-          vendor_name STRING,
-          invoice_amount FLOAT64,
-          po_amount FLOAT64,
-          reason STRING NOT NULL,
-          details STRING,
-          gcs_uri STRING NOT NULL,
-          model_used STRING,
-          fallback_used BOOL,
-          cost_usd FLOAT64,
-          reviewer STRING,
-          review_note STRING,
-          created_at TIMESTAMP NOT NULL
-        )
-      `,
-      location,
-    }),
-    bigquery.query({
-      query: `
-        MERGE \`${dataset}.purchase_orders\` T
-        USING (
-          SELECT 'PO-5008' AS po_number, 'Harborline Drayage' AS vendor_name, 1950.0 AS expected_amount, 'USD' AS currency
-        ) S
-        ON T.po_number = S.po_number
-        WHEN NOT MATCHED THEN
-          INSERT (po_number, vendor_name, expected_amount, currency)
-          VALUES (S.po_number, S.vendor_name, S.expected_amount, S.currency)
-      `,
-      location,
-    }),
-  ]);
+  await bigquery.query({
+    query: `
+      INSERT INTO \`${dataset}.approval_events\`
+        (run_id, hook_token, event_type, invoice_id, po_number, vendor_name, invoice_amount, po_amount, reason, details, gcs_uri, model_used, fallback_used, cost_usd, reviewer, review_note, created_at)
+      SELECT
+        run_id,
+        hook_token,
+        'cancelled' AS event_type,
+        invoice_id,
+        po_number,
+        vendor_name,
+        invoice_amount,
+        po_amount,
+        reason,
+        details,
+        gcs_uri,
+        model_used,
+        fallback_used,
+        cost_usd,
+        'Demo Reset' AS reviewer,
+        'Closed by Reset demo' AS review_note,
+        CURRENT_TIMESTAMP() AS created_at
+      FROM (
+        SELECT *
+        FROM \`${dataset}.approval_events\`
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY created_at DESC) = 1
+      )
+      WHERE event_type = 'paused'
+    `,
+    location,
+  });
 }
 
 export interface DirectReconciliationResult {
